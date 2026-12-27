@@ -109,6 +109,31 @@ const titleOf = (song: NamedSong): string => cleanTitleOf(song).replace(/[.!?…
 // Simple sentences without the LLM, used when it isn't available or makes a mistake
 let introducedHostId = ''; // The host whose name was already mentioned
 
+// One sentence per song, going back in time, so it stays clear which artist belongs to which song
+function earlierSentences(songs: Song[]): string[] {
+  return songs.slice(0, -1).reverse().map((song, index, earlierSongs) => {
+    const name = `${titleOf(song)} by ${song.artist}`;
+    if (index === 0) {
+      return pickPhrase('earlier', [
+        `Before that, you heard ${name}`,
+        `Earlier on, you had ${name}`,
+        `Right before it came ${name}`,
+        `A little earlier, it was ${name}`,
+        `And before that one, we had ${name}`,
+      ]);
+    }
+    if (index === earlierSongs.length - 1) {
+      return pickPhrase('earliest', [
+        `And this round started with ${name}`,
+        `And it all began with ${name}`,
+        `And the first one was ${name}`,
+        `And we got going with ${name}`,
+      ]);
+    }
+    return pickPhrase('further-back', [`Then, going further back, ${name}`, `And one before that, ${name}`, `Ahead of that, it was ${name}`]);
+  });
+}
+
 function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, year: number, datedIndex: number): string {
   const nameOf = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
   const names = songs.map((song, index) => nameOf(song) + (index === datedIndex && year > 0 ? ` from ${year}` : ''));
@@ -123,12 +148,8 @@ function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, is
     played = pickPhrase('single', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`]);
   } else {
     // The song that just ended comes first, otherwise it sounds like the first one named was the last one played
-    played = pickPhrase('several', [
-      `That was ${last}, and before that you heard ${earlier}`,
-      `You just heard ${last}. Before that, it was ${earlier}`,
-      `So, that was ${last}. Earlier, you heard ${earlier}`,
-      `That last one was ${last}. Before that, we had ${earlier}`,
-    ]);
+    const latest = pickPhrase('several', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`, `That last one was ${last}`]);
+    played = [latest, ...earlierSentences(songs)].join('. ');
   }
   if (!upcomingSong) return `${played}.`;
   const upcoming = nameOf(upcomingSong);
@@ -172,7 +193,7 @@ async function writeModeration(
   const year = datedIndex >= 0 ? await Promise.race([getReleaseYear(songs[datedIndex]), sleep(4000, 0)]) : 0;
 
   const systemPrompt = `${host.character} You are live on air and talk to one single listener.
-Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in ${storySource ? '60 to 80 words' : 'at most two short sentences'}.
+Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in ${storySource ? '60 to 90 words' : 'short sentences, one per song'}.
 Mention all given songs with title and artist, spelled exactly as given.
 No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
 No quotation marks, emojis, stage directions or formatting.`;
@@ -189,14 +210,7 @@ No quotation marks, emojis, stage directions or formatting.`;
       `And that was ${latestName}`,
       `The one that just faded out was ${latestName}`,
     ]),
-    isLastStillPlaying || songs.length < 2 ? '' : pickPhrase('wording-earlier', [
-      'Before that, ...',
-      'Earlier on, you had ...',
-      'It came right after ...',
-      'A little earlier, ...',
-      'And before that one, it was ...',
-      'We got there by way of ...',
-    ]),
+    ...(isLastStillPlaying ? [] : earlierSentences(songs)),
     upcomingSong ? pickPhrase('wording-upcoming', [
       'Up next, ...',
       'Now, here is ...',
@@ -209,14 +223,14 @@ No quotation marks, emojis, stage directions or formatting.`;
     ]) : '',
   ].filter(Boolean);
   const wordingHint = wordings.length > 0
-    ? `Use these wordings this time, adapted so that it sounds natural:\n${wordings.map((wording) => `- ${wording}`).join('\n')}`
+    ? `Use these wordings this time, each as its own sentence, adapted so that it sounds natural:\n${wordings.map((wording) => `- ${wording}`).join('\n')}`
     : '';
   const userPrompt = [
     introducedHostId !== host.id ? 'Mention your own name once in passing, in a few words.' : '',
     isLastStillPlaying
       ? `Playing right now: ${nameLine(songs[songs.length - 1])}${songs.length > 1 ? `\nBefore that:\n${songs.slice(0, -1).map(nameLine).join('\n')}` : ''}`
       : `Just ended: ${nameLine(songs[songs.length - 1])}${songs.length > 1
-        ? `\nBefore that, going back in time:\n${songs.slice(0, -1).reverse().map(nameLine).join('\n')}\n\nStart with the song that just ended. It was the last one, so never call it the first. Then say what played before it.`
+        ? `\nBefore that, going back in time:\n${songs.slice(0, -1).reverse().map(nameLine).join('\n')}\n\nStart with the song that just ended. It was the last one, so never call it the first. Then go back in time, with one short sentence of its own for every song. Never put two songs into the same sentence.`
         : ''}`,
     year > 0 ? `Mention in passing that ${titleOf(songs[datedIndex])} is from ${year}.` : '',
     upcomingSong ? `At the end, in its own sentence, announce the next song. It has not played yet: ${nameLine(upcomingSong)}` : 'Do not announce another song.',
@@ -253,7 +267,7 @@ No quotation marks, emojis, stage directions or formatting.`;
       // The song that just ended has to be named first
       const positionOf = (song: NamedSong): number => comparable(text).indexOf(comparable(titleOf(song)));
       const isOrderClear = songs.slice(0, -1).every((song) => positionOf(songs[songs.length - 1]) <= positionOf(song));
-      if (!hasAllNames || !isOrderClear || text.length > namesLength + (storySource ? 760 : 260)) {
+      if (!hasAllNames || !isOrderClear || text.length > namesLength + (storySource ? 800 : 320)) {
         log(`Text verworfen: ${text}`);
         continue;
       }
