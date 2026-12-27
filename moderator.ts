@@ -107,14 +107,13 @@ type NamedSong = Pick<Song, 'videoId' | 'title' | 'artist'>;
 const titleOf = (song: NamedSong): string => cleanTitleOf(song).replace(/[.!?…]+$/, '');
 
 // Simple sentences without the LLM, used when it isn't available or makes a mistake
-let recentTexts: string[] = [];
 let introducedHostId = ''; // The host whose name was already mentioned
 
 function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, year: number, datedIndex: number): string {
   const nameOf = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
   const names = songs.map((song, index) => nameOf(song) + (index === datedIndex && year > 0 ? ` from ${year}` : ''));
   const last = names[names.length - 1];
-  const earlier = joinNames(names.slice(0, -1));
+  const earlier = joinNames(names.slice(0, -1).reverse()); // Going back in time
 
   let played: string;
   if (isLastStillPlaying) {
@@ -123,11 +122,12 @@ function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, is
   } else if (songs.length === 1) {
     played = pickPhrase('single', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`]);
   } else {
+    // The song that just ended comes first, otherwise it sounds like the first one named was the last one played
     played = pickPhrase('several', [
       `That was ${last}, and before that you heard ${earlier}`,
-      `You just heard ${joinNames(names)}`,
-      `So, that was ${joinNames(names)}`,
-      `We just had ${earlier}, and then ${last}`,
+      `You just heard ${last}. Before that, it was ${earlier}`,
+      `So, that was ${last}. Earlier, you heard ${earlier}`,
+      `That last one was ${last}. Before that, we had ${earlier}`,
     ]);
   }
   if (!upcomingSong) return `${played}.`;
@@ -177,16 +177,51 @@ Mention all given songs with title and artist, spelled exactly as given.
 No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
 No quotation marks, emojis, stage directions or formatting.`;
   const nameLine = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
+  // Without a given wording the model says nearly the same every time
+  const latestName = nameLine(songs[songs.length - 1]);
+  const wordings = [
+    isLastStillPlaying ? '' : pickPhrase('wording-latest', [
+      `That was ${latestName}`,
+      `You just heard ${latestName}`,
+      `${latestName}, just now`,
+      `That last one was ${latestName}`,
+      `We're coming out of ${latestName}`,
+      `And that was ${latestName}`,
+      `The one that just faded out was ${latestName}`,
+    ]),
+    isLastStillPlaying || songs.length < 2 ? '' : pickPhrase('wording-earlier', [
+      'Before that, ...',
+      'Earlier on, you had ...',
+      'It came right after ...',
+      'A little earlier, ...',
+      'And before that one, it was ...',
+      'We got there by way of ...',
+    ]),
+    upcomingSong ? pickPhrase('wording-upcoming', [
+      'Up next, ...',
+      'Now, here is ...',
+      "Let's go on with ...",
+      'Coming up, ...',
+      'And now, ...',
+      'We carry on with ...',
+      'Next one is ...',
+      '... is up now',
+    ]) : '',
+  ].filter(Boolean);
+  const wordingHint = wordings.length > 0
+    ? `Use these wordings this time, adapted so that it sounds natural:\n${wordings.map((wording) => `- ${wording}`).join('\n')}`
+    : '';
   const userPrompt = [
     introducedHostId !== host.id ? 'Mention your own name once in passing, in a few words.' : '',
     isLastStillPlaying
       ? `Playing right now: ${nameLine(songs[songs.length - 1])}${songs.length > 1 ? `\nBefore that:\n${songs.slice(0, -1).map(nameLine).join('\n')}` : ''}`
-      : `Just played, in this order:\n${songs.map(nameLine).join('\n')}`,
+      : `Just ended: ${nameLine(songs[songs.length - 1])}${songs.length > 1
+        ? `\nBefore that, going back in time:\n${songs.slice(0, -1).reverse().map(nameLine).join('\n')}\n\nStart with the song that just ended. It was the last one, so never call it the first. Then say what played before it.`
+        : ''}`,
     year > 0 ? `Mention in passing that ${titleOf(songs[datedIndex])} is from ${year}.` : '',
     upcomingSong ? `At the end, in its own sentence, announce the next song. It has not played yet: ${nameLine(upcomingSong)}` : 'Do not announce another song.',
     storySource ? `Before the end, talk for a moment about the song or the artist, like telling a friend: two or three interesting things that belong together, no list of dates and numbers.${storySource.includes(' release, ') ? ' Also work in the release at the end of the notes, only by saying that it came out or is coming, and when. It may be a reissue or archive release, so do not call it new music.' : ''} Use only these notes, stick exactly to them, and leave out what is unclear.\n\nNotes:\n${storySource}` : '',
-    // Only the first words: given the full texts, the model repeats old songs
-    recentTexts.length > 0 ? `Start differently than your last announcements, which began with: ${recentTexts.map((text) => `${text.split(' ').slice(0, 2).join(' ')} ...`).join(', ')}` : '',
+    wordingHint,
   ].filter(Boolean).join('\n\n');
 
   const allSongs = upcomingSong ? [...songs, upcomingSong] : songs;
@@ -215,12 +250,14 @@ No quotation marks, emojis, stage directions or formatting.`;
         value.toLowerCase().normalize('NFKC').replace(/[‘’´`]/g, "'").replace(/[*_#"„“”»«]/g, '').replace(/\s+/g, ' ').trim();
       const hasAllNames = allSongs.every((song) =>
         comparable(text).includes(comparable(titleOf(song))) && comparable(text).includes(comparable(mainArtistOf(song))));
-      if (!hasAllNames || text.length > namesLength + (storySource ? 760 : 260)) {
+      // The song that just ended has to be named first
+      const positionOf = (song: NamedSong): number => comparable(text).indexOf(comparable(titleOf(song)));
+      const isOrderClear = songs.slice(0, -1).every((song) => positionOf(songs[songs.length - 1]) <= positionOf(song));
+      if (!hasAllNames || !isOrderClear || text.length > namesLength + (storySource ? 760 : 260)) {
         log(`Text verworfen: ${text}`);
         continue;
       }
       if (storyTopic) await writeFile(toldTopicsPath, JSON.stringify([...toldTopics, storyTopic].slice(-300), null, 2));
-      recentTexts = [...recentTexts, text].slice(-3);
       return text;
     } catch (error) {
       log(`LLM nicht verfügbar, nehme einfache Sätze: ${String(error)}`);
