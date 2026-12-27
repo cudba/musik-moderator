@@ -16,8 +16,6 @@ const config = {
   panelPort: Number(process.env.PANEL_PORT ?? 26541),
   llmModel: process.env.LLM_MODEL ?? 'gemma4:12b',
   pythonPath: join(homedir(), '.local/share/uv/tools/mlx-audio/bin/python'), // From: uv tool install 'mlx-audio[tts]'
-  // Songs skipped before this don't count as played
-  secondsUntilSongCounts: Number(process.env.SECONDS_UNTIL_COUNTS ?? 45),
 };
 
 const settingsPath = join(import.meta.dirname, 'settings.json');
@@ -37,7 +35,7 @@ type Host = (typeof hosts)[number];
 let isTestMode = process.argv.includes('--test');
 
 // Changed in the panel and saved in settings.json
-const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, yearPercent: 25, storyPercent: 20, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
+const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, secondsUntilSongCounts: 45, yearPercent: 25, storyPercent: 20, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
 
 function applySettings(changes: unknown): void {
   if (!isRecord(changes)) return;
@@ -48,6 +46,8 @@ function applySettings(changes: unknown): void {
   if (hosts.some((host) => host.id === hostId)) settings.hostId = hostId;
   settings.minSongs = clamp(changes.minSongs, 1, 10, settings.minSongs);
   settings.maxSongs = Math.max(settings.minSongs, clamp(changes.maxSongs, 1, 10, settings.maxSongs));
+  // Songs skipped before this don't count as played
+  settings.secondsUntilSongCounts = clamp(changes.secondsUntilSongCounts, 5, 300, settings.secondsUntilSongCounts);
   settings.storyPercent = clamp(changes.storyPercent, 0, 100, settings.storyPercent);
   settings.voicePercent = clamp(changes.voicePercent, 30, 200, settings.voicePercent);
   settings.musicVolume = clamp(changes.musicVolume, 0, 100, settings.musicVolume);
@@ -855,7 +855,7 @@ while (true) {
         continue;
       }
     }
-    if (currentSongCounted || (!isTestMode && listenedSeconds < config.secondsUntilSongCounts) || /podcast/i.test(song.mediaType)) continue;
+    if (currentSongCounted || (!isTestMode && listenedSeconds < settings.secondsUntilSongCounts) || /podcast/i.test(song.mediaType)) continue;
     currentSongCounted = true;
     if (!settings.isEnabled) {
       playedSongs = [];
