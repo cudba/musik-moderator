@@ -156,6 +156,27 @@ function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, is
   return `${played}. ${pickPhrase('upcoming', [`Up next, ${upcoming}.`, `Now, here's ${upcoming}.`, `Coming up, ${upcoming}.`, `And now, ${upcoming}.`])}`;
 }
 
+async function askTextModel(systemPrompt: string, userPrompt: string): Promise<string> {
+  const response = await fetch('http://127.0.0.1:11434/api/chat', {
+    method: 'POST',
+    body: JSON.stringify({
+      model: config.llmModel,
+      stream: false,
+      think: false,
+      keep_alive: '10s',
+      options: { temperature: 0.7 },
+      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new Error(`Ollama: ${response.status} ${await response.text()}`);
+  const payload: unknown = await response.json();
+  const answer = isRecord(payload) && isRecord(payload.message) ? textOf(payload.message.content) : '';
+  return answer.replace(/[*_#"„“”»«]/g, '').replace(/--+/g, '-')
+    .replace(/\b(1),([5-9]\d\d)\b|\b(2),(0\d\d)\b/g, '$1$2$3$4') // Years like 1,997 would be read as a number
+    .replace(/\s+/g, ' ').trim();
+}
+
 async function writeModeration(
   songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host, forceStory = false,
 ): Promise<string> {
@@ -165,35 +186,87 @@ async function writeModeration(
   const toldTopicsJson: unknown = JSON.parse(await readFile(toldTopicsPath, 'utf8').catch(() => '[]'));
   const toldTopics = Array.isArray(toldTopicsJson) ? toldTopicsJson.filter((entry) => typeof entry === 'string') : [];
   if (forceStory || Math.random() * 100 < settings.storyPercent) {
-    // The most recent song first, but every artist only once
-    for (const song of [...songs].reverse()) {
-      const artist = mainArtistOf(song);
-      if (toldTopics.includes(artist)) continue;
+    // Always about the song that just ended, and only once per artist
+    const song = songs[songs.length - 1];
+    const artist = mainArtistOf(song);
+    if (!toldTopics.includes(artist)) {
       // Slow sources shouldn't delay the moderation
       const [info, latestRelease] = await Promise.all([
         Promise.race([getSongInfo(song), sleep(12_000, null)]),
         Promise.race([getLatestRelease(song).catch(() => ''), sleep(8000, '')]),
       ]);
-      const songText = (info?.songArticle?.sections ?? []).slice(0, 3).map((section) => section.text).join('\n').slice(0, 2500);
-      const artistText = (info?.artistArticle?.sections ?? []).map((section) => section.text).join('\n').slice(0, 1500);
-      const albumText = (info?.albumArticle?.sections ?? []).map((section) => section.text).join('\n').slice(0, 800);
-      if (songText.length + artistText.length + albumText.length < 150) continue;
-      storySource = [
-        songText ? `The song ${titleOf(song)}:\n${songText}` : '',
-        artistText ? `The artist ${artist}:\n${artistText}` : '',
-        albumText ? `The album ${info?.albumArticle?.title}:\n${albumText}` : '',
-        latestRelease,
-      ].filter(Boolean).join('\n\n');
-      storyTopic = artist;
-      break;
+      const songText = (info?.songArticle?.sections ?? []).slice(0, 5).map((section) => section.text).join('\n').slice(0, 3500);
+      const artistText = (info?.artistArticle?.sections ?? []).map((section) => section.text).join('\n').slice(0, 3000);
+      const albumText = (info?.albumArticle?.sections ?? []).map((section) => section.text).join('\n').slice(0, 1200);
+      if (songText.length + artistText.length + albumText.length >= 150) {
+        storySource = [
+          songText ? `The song ${titleOf(song)}:\n${songText}` : '',
+          artistText ? `The artist ${artist}:\n${artistText}` : '',
+          albumText ? `The album ${info?.albumArticle?.title}:\n${albumText}` : '',
+          latestRelease,
+        ].filter(Boolean).join('\n\n');
+        storyTopic = artist;
+      }
     }
   }
-  const datedIndex = !storySource && Math.random() * 100 < settings.yearPercent ? Math.floor(Math.random() * songs.length) : -1;
+
+  if (storySource) {
+    // The facts always follow directly after their song. With up to two songs it comes first and the other one after the
+    // story. With more songs they come in the order they played, otherwise a long list would follow after the story.
+    const nameOf = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
+    const latest = nameOf(songs[songs.length - 1]);
+    const played = songs.length <= 2 || isLastStillPlaying
+      ? [isLastStillPlaying ? `This is ${latest}.` : pickPhrase('single', [`That was ${latest}.`, `You just heard ${latest}.`, `So, that was ${latest}.`])]
+      : [
+          pickPhrase('story-first', [`First up was ${nameOf(songs[0])}.`, `We started with ${nameOf(songs[0])}.`, `It began with ${nameOf(songs[0])}.`]),
+          ...songs.slice(1, -1).map((song) => pickPhrase('story-middle', [`Then came ${nameOf(song)}.`, `After that, you heard ${nameOf(song)}.`, `Next was ${nameOf(song)}.`])),
+          pickPhrase('story-latest', [`And that just now was ${latest}.`, `And the one that just ended was ${latest}.`, `And you just heard ${latest}.`]),
+        ];
+    const songBefore = songs.length === 2 && !isLastStillPlaying ? nameOf(songs[0]) : '';
+    const latestTitle = titleOf(songs[songs.length - 1]);
+    const afterStory = songBefore
+      ? pickPhrase('story-before', [`Before ${latestTitle}, you heard ${songBefore}.`, `Right before ${latestTitle}, it was ${songBefore}.`, `Ahead of ${latestTitle}, we had ${songBefore}.`])
+      : '';
+    const introduction = introducedHostId !== host.id ? `I'm ${host.name}. ` : '';
+    // The names are written by code, because the model misspells them in longer texts
+    const storyPrompt = `You just said: "${played[played.length - 1]}"
+Continue with facts about this song or its artist. Your first sentence already is a fact, without any introduction or announcement that you are going to tell something.
+Tell three or four interesting facts that belong together, in about five complete sentences, 75 to 85 words in total. Facts and little stories, not praise, and no list of dates and numbers.
+If the notes are about the original version by another artist, say so.
+${/ release, /.test(storySource) ? 'Also work in the release at the end of the notes, only by saying that it came out or is coming, and when. It may be a reissue or archive release, so do not call it new music.\n' : ''}Use only these notes, stick exactly to them, and leave out what is unclear.
+Do not repeat which songs were played, and do not announce another song. Say "this song", "she", "he" or "the band" instead of repeating the title.
+
+Notes:
+${storySource}`;
+    const upcoming = upcomingSong
+      ? pickPhrase('upcoming', [`Up next, ${nameOf(upcomingSong)}.`, `Now, here's ${nameOf(upcomingSong)}.`, `Coming up, ${nameOf(upcomingSong)}.`, `And now, ${nameOf(upcomingSong)}.`])
+      : '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const story = await askTextModel(`${host.character} You are live on air and talk to one single listener.
+Write only the spoken text, in English: relaxed and natural, the way people really talk.
+No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
+No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
+        const announcesNext = upcomingSong !== null && titleOf(upcomingSong).length > 8 && story.toLowerCase().includes(titleOf(upcomingSong).toLowerCase());
+        if (story.length < 200 || story.length > 700 || !/^[A-Z]/.test(story) || announcesNext) {
+          log(`Geschichte verworfen: ${story}`);
+          continue;
+        }
+        await writeFile(toldTopicsPath, JSON.stringify([...toldTopics, storyTopic].slice(-300), null, 2));
+        return [`${introduction}${played.join(' ')}`, story, afterStory, upcoming].filter(Boolean).join(' ');
+      } catch (error) {
+        log(`Keine Geschichte: ${String(error)}`);
+        break;
+      }
+    }
+  }
+
+  const datedIndex = Math.random() * 100 < settings.yearPercent ? Math.floor(Math.random() * songs.length) : -1;
   // MusicBrainz is often slow, so don't let the year delay the moderation
   const year = datedIndex >= 0 ? await Promise.race([getReleaseYear(songs[datedIndex]), sleep(4000, 0)]) : 0;
 
   const systemPrompt = `${host.character} You are live on air and talk to one single listener.
-Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in ${storySource ? '60 to 90 words' : 'short sentences, one per song'}.
+Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in short sentences, one per song.
 Mention all given songs with title and artist, spelled exactly as given.
 No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
 No quotation marks, emojis, stage directions or formatting.`;
@@ -234,7 +307,6 @@ No quotation marks, emojis, stage directions or formatting.`;
         : ''}`,
     year > 0 ? `Mention in passing that ${titleOf(songs[datedIndex])} is from ${year}.` : '',
     upcomingSong ? `At the end, in its own sentence, announce the next song. It has not played yet: ${nameLine(upcomingSong)}` : 'Do not announce another song.',
-    storySource ? `Before the end, talk for a moment about the song or the artist, like telling a friend: two or three interesting things that belong together, no list of dates and numbers.${storySource.includes(' release, ') ? ' Also work in the release at the end of the notes, only by saying that it came out or is coming, and when. It may be a reissue or archive release, so do not call it new music.' : ''} Use only these notes, stick exactly to them, and leave out what is unclear.\n\nNotes:\n${storySource}` : '',
     wordingHint,
   ].filter(Boolean).join('\n\n');
 
@@ -242,22 +314,7 @@ No quotation marks, emojis, stage directions or formatting.`;
   const namesLength = allSongs.map(nameLine).join('').length;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await fetch('http://127.0.0.1:11434/api/chat', {
-        method: 'POST',
-        body: JSON.stringify({
-          model: config.llmModel,
-          stream: false,
-          think: false,
-          keep_alive: '10s',
-          options: { temperature: 0.7 },
-          messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!response.ok) throw new Error(`Ollama: ${response.status} ${await response.text()}`);
-      const payload: unknown = await response.json();
-      const answer = isRecord(payload) && isRecord(payload.message) ? textOf(payload.message.content) : '';
-      const text = answer.replace(/[*_#"„“”»«]/g, '').replace(/\s+/g, ' ').trim();
+      const text = await askTextModel(systemPrompt, userPrompt);
 
       // The model sometimes misspells names, e.g. "The Crane W-ives", and the voice would read that aloud
       const comparable = (value: string): string =>
@@ -267,11 +324,10 @@ No quotation marks, emojis, stage directions or formatting.`;
       // The song that just ended has to be named first
       const positionOf = (song: NamedSong): number => comparable(text).indexOf(comparable(titleOf(song)));
       const isOrderClear = songs.slice(0, -1).every((song) => positionOf(songs[songs.length - 1]) <= positionOf(song));
-      if (!hasAllNames || !isOrderClear || text.length > namesLength + (storySource ? 800 : 320)) {
+      if (!hasAllNames || !isOrderClear || text.length > namesLength + 320) {
         log(`Text verworfen: ${text}`);
         continue;
       }
-      if (storyTopic) await writeFile(toldTopicsPath, JSON.stringify([...toldTopics, storyTopic].slice(-300), null, 2));
       return text;
     } catch (error) {
       log(`LLM nicht verfügbar, nehme einfache Sätze: ${String(error)}`);
