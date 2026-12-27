@@ -9,8 +9,12 @@ if [[ "$1" == "uninstall" ]]; then
   echo "Removed"
   exit
 fi
+# fnm puts a temporary path into the shell, so its default version is used directly
 node_path="$HOME/.local/share/fnm/aliases/default/bin/node"
-[[ -x "$node_path" ]] || { echo "Node not found: $node_path"; exit 1; }
+[[ -x "$node_path" ]] || node_path="$(command -v node || true)"
+[[ -x "$node_path" ]] || { echo "Node not found"; exit 1; }
+"$node_path" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1)' \
+  || { echo "Node 22.18 or newer is needed, found $("$node_path" --version)"; exit 1; }
 mkdir -p "$HOME/Library/LaunchAgents"
 rm -f "$plist"
 plutil -create xml1 "$plist"
