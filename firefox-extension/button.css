@@ -1,0 +1,15 @@
+#radio-hosts-button { display: inline-grid; place-items: center; width: 40px; height: 40px; margin: 0 4px; padding: 0; border: 0; border-radius: 50%; background: none; color: #909090; cursor: pointer; }
+#radio-hosts-button:hover { background: rgba(255, 255, 255, .1); }
+#radio-hosts-button:focus-visible { outline: 2px solid #f39a5f; }
+#radio-hosts-button svg { width: 24px; height: 24px; fill: currentColor; }
+#radio-hosts-button.running { color: #fff; }
+#radio-hosts-button.open { color: #f39a5f; }
+#radio-hosts-button.on-air { color: #f39a5f; animation: radio-hosts-glow 1.6s ease-in-out infinite; }
+#radio-hosts-button.floating { position: fixed; right: 16px; bottom: 88px; z-index: 2147483001; background: #282624; }
+#radio-hosts-view { position: fixed; left: 0; right: 0; width: 100%; border: 0; z-index: 2147483000; background: #0f0e0d; }
+#radio-hosts-view[hidden] { display: none; }
+/* The top bar gets the color of the view while it is open */
+.radio-hosts-open ytmusic-nav-bar, .radio-hosts-open #nav-bar-background { background: #0f0e0d !important; opacity: 1 !important; }
+.radio-hosts-open #nav-bar-divider { display: none !important; }
+@keyframes radio-hosts-glow { 50% { box-shadow: 0 0 0 6px rgba(243, 154, 95, .25); } }
+@media (prefers-reduced-motion: reduce) { #radio-hosts-button.on-air { animation: none; box-shadow: 0 0 0 4px rgba(243, 154, 95, .25); } }

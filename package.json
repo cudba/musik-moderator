@@ -1,0 +1,23 @@
+{
+  "name": "musik-moderator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node moderator.ts",
+    "test-mode": "node moderator.ts --test",
+    "demo": "node moderator.ts --demo",
+    "typecheck": "tsc --noEmit",
+    "install-service": "./install-service.sh",
+    "restart-service": "launchctl kickstart -k gui/$(id -u)/local.musik-moderator.launcher",
+    "pack-extension": "cd firefox-extension && rm -f ../radio-hosts.xpi && zip -q -X -r ../radio-hosts.xpi . -x '.*'"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "msedge-tts": "^2.1.1",
+    "ws": "^8.23.4"
+  }
+}

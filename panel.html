@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Radio</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: light-dark(#f6f4f0, #161513);
+    --surface: light-dark(#ffffff, #211f1c);
+    --text: light-dark(#23201b, #ece8e1);
+    --muted: light-dark(#6b655b, #a39c90);
+    --line: light-dark(#ddd8ce, #37332d);
+    --accent: light-dark(#a8420f, #f39a5f);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--background); color: var(--text); font: 15px/1.55 system-ui, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  header { position: sticky; top: 0; z-index: 1; background: var(--background); border-bottom: 1px solid var(--line); padding: 6px 16px 0; }
+  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 24px; max-width: 1048px; margin: 0 auto; }
+  .status { color: var(--muted); font-size: 13px; }
+  .player { max-width: 420px; margin: 0 auto 32px; }
+  .cover { aspect-ratio: 1; background: var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 18px; }
+  .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  h1 { font-size: 22px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+  .artist { color: var(--muted); overflow-wrap: anywhere; }
+  .progress { height: 4px; background: var(--line); border-radius: 2px; margin: 16px 0 6px; overflow: hidden; }
+  .progress div { height: 100%; width: 0; background: var(--accent); }
+  .times { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; justify-content: center; align-items: center; gap: 18px; margin: 6px 0 8px; }
+  .controls button { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border-radius: 50%; }
+  .controls svg { width: 22px; height: 22px; fill: currentColor; }
+  #toggle { width: 60px; height: 60px; background: var(--accent); border-color: var(--accent); color: var(--background); }
+  #toggle svg { width: 28px; height: 28px; }
+  .moderation { padding: 12px 16px; background: var(--surface); border-radius: 8px; }
+  .moderation p { margin: 4px 0 0; }
+  .skeleton > * { background: var(--line); border-radius: 6px; animation: pulse 1.6s ease-in-out infinite; }
+  .skeleton .line { height: 13px; margin-bottom: 12px; }
+  .skeleton .heading { height: 20px; width: 45%; margin-bottom: 18px; }
+  .skeleton .image { height: 260px; border-radius: 8px; margin-bottom: 18px; }
+  .skeleton .gap { height: 12px; background: none; }
+  .skeleton .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px; background: none; }
+  .skeleton .tiles div { aspect-ratio: 1; background: var(--line); border-radius: 6px; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  @media (prefers-reduced-motion: reduce) { .skeleton > * { animation: none; } }
+  .start { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; }
+  .start h1 { font-size: 30px; }
+  .start p { margin: 0 0 8px; color: var(--muted); max-width: 40ch; }
+  .start button { padding: 12px 28px; border-radius: 999px; background: var(--accent); border-color: var(--accent); color: var(--background); font-size: 17px; font-weight: 600; }
+  .hosts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 0 0 12px; padding: 0; border: 0; }
+  .hosts legend { margin: 0 auto 12px; font-weight: 600; }
+  .hosts label { display: block; width: 150px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
+  .hosts label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .hosts label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hosts input { position: absolute; opacity: 0; }
+  .hosts strong, .hosts span { display: block; }
+  .hosts span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .live select { max-width: none; padding: 3px 8px; }
+  .start pre { max-width: min(80vw, 640px); margin: 12px 0 0; padding: 12px 16px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: 12px; background: var(--surface); border-radius: 8px; }
+  /* Inside YouTube Music, which has its own player bar and is always dark */
+  .embedded { color-scheme: dark; --background: #0f0e0d; }
+  .embedded :is(.cover, .progress, .times, .controls) { display: none; }
+  .embedded .player { max-width: none; margin: 0 0 24px; }
+  .embedded main, .embedded .bar { max-width: 1240px; }
+  .embedded .start { min-height: 90vh; }
+  @media (min-width: 860px) { .embedded .columns { grid-template-columns: 1fr 1fr; } }
+  .live { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+  .live button { padding: 3px 12px; }
+  nav { display: flex; gap: 20px; }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 0; color: var(--muted); }
+  nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+  main { padding: 20px 16px 48px; max-width: 1080px; margin: 0 auto; }
+  #tab-history, #tab-settings { max-width: 640px; }
+  .columns { display: grid; gap: 32px 48px; }
+  @media (min-width: 860px) { .columns { grid-template-columns: minmax(0, 420px) minmax(0, 1fr); align-items: start; } }
+  .columns > div { min-width: 0; }
+  .columns h2:first-child { margin-top: 0; }
+  #artistInfo { min-width: 0; }
+  #comments { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); padding-top: 24px; }
+  #comments:empty { display: none; }
+  .commentList { columns: 2 340px; column-gap: 48px; }
+  .comment { break-inside: avoid; padding-bottom: 18px; }
+  .comment p { margin: 2px 0 0; }
+  h3 { font-size: 15px; margin: 24px 0 8px; }
+  .albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px; }
+  .albums img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--line); margin-bottom: 6px; }
+  .albums div { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+  .albums span { display: block; color: var(--muted); }
+  ol { margin: 0; padding-left: 22px; }
+  li { padding: 2px 0; }
+  .text { max-width: 65ch; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 20px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  h2 { font-size: 17px; margin: 24px 0 8px; }
+  .photo { display: block; width: 100%; max-height: 260px; object-fit: cover; object-position: center 25%; border-radius: 8px; margin-bottom: 16px; }
+  p { margin: 0 0 10px; white-space: pre-line; overflow-wrap: anywhere; }
+  details { border-top: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
+  a { color: var(--accent); }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .source, .empty, time { color: var(--muted); font-size: 13px; }
+  .entry { display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  input[type=number] { width: 72px; padding: 4px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+  select { padding: 5px 8px; min-width: 0; max-width: 60%; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+  input { accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="start" id="startScreen" hidden>
+  <h1>Radio</h1>
+  <p id="startText"></p>
+  <fieldset class="hosts" id="startHosts"><legend>Choose your host</legend></fieldset>
+  <button id="start">Start radio</button>
+  <pre id="startError" hidden></pre>
+</div>
+<header id="header" hidden>
+  <div class="bar">
+    <nav role="tablist">
+      <button role="tab" data-tab="song">Now playing</button>
+      <button role="tab" data-tab="history">History</button>
+      <button role="tab" data-tab="settings">Settings</button>
+    </nav>
+    <div class="live"><select id="hostChoice" aria-label="Host" title="The new host starts with the next announcement"></select><span class="status" id="status" role="status"></span><button id="skip" hidden>Skip</button><button id="stop" hidden>Stop</button></div>
+  </div>
+</header>
+<main id="content" hidden>
+  <section id="tab-song" class="columns">
+    <div>
+      <div class="player">
+        <div class="cover"><img id="cover" alt="" hidden></div>
+        <h1 id="title">No song yet</h1>
+        <div class="artist" id="artist">Start some music in the music app</div>
+        <div class="progress"><div id="progress"></div></div>
+        <div class="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+        <div class="controls">
+          <button id="previous" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
+          <button id="toggle" aria-label="Pause"><svg viewBox="0 0 24 24"><path id="toggleIcon" d=""/></svg></button>
+          <button id="next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM4 5l10.5 7L4 19z"/></svg></button>
+        </div>
+      </div>
+      <div id="songInfo"></div>
+    </div>
+    <div id="artistInfo"></div>
+    <div id="comments"></div>
+  </section>
+  <section id="tab-history" hidden></section>
+  <section id="tab-settings" hidden>
+    <label>Test mode: talk at every song change <input type="checkbox" id="isTestMode"></label>
+    <label>Hosts switched on <input type="checkbox" id="isEnabled"></label>
+    <label>Talk after at least this many songs <input type="number" id="minSongs" min="1" max="10"></label>
+    <label>Talk after at most this many songs <input type="number" id="maxSongs" min="1" max="10"></label>
+    <label><span>Host volume (<span id="voicePercentText"></span>)</span> <input type="range" id="voicePercent" min="30" max="200" step="10"></label>
+    <label><span>How often with a longer story (<span id="storyPercentText"></span>)</span> <input type="range" id="storyPercent" min="0" max="100" step="10"></label>
+    <label><span>How often with the release year (<span id="yearPercentText"></span>)</span> <input type="range" id="yearPercent" min="0" max="100" step="10"></label>
+    <h2>Debug</h2>
+    <div class="moderation" id="moderation" hidden><span class="source" id="moderationLabel"></span><p id="moderationText"></p></div>
+    <p class="empty" id="noModeration">No announcements yet.</p>
+  </section>
+</main>
+<script>
+  if (new URLSearchParams(location.search).has('embedded')) {
+    document.documentElement.classList.add('embedded');
+    addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') parent.postMessage({ type: 'close' }, '*');
+    });
+  }
+  const byId = (id) => document.getElementById(id);
+  // External text is only ever inserted as text, never as HTML
+  const create = (tag, properties = {}, ...children) => {
+    const element = Object.assign(document.createElement(tag), properties);
+    element.append(...children);
+    return element;
+  };
+  const sendAction = (action) => fetch('/action', { method: 'POST', body: JSON.stringify(action) }).then(refresh).catch(() => {});
+
+  const hosts = [
+    { id: 'man-2-british', name: 'Oliver', description: 'British, relaxed, understated' },
+    { id: 'woman-2-british', name: 'Isla', description: 'British, friendly, subtly witty' },
+    { id: 'man-1-american', name: 'Wes', description: 'American, laid back, warm' },
+    { id: 'woman-3-warm', name: 'Claire', description: 'Calm, warm, knowledgeable' },
+  ];
+  for (const host of hosts) {
+    byId('startHosts').append(create('label', {},
+      create('input', { type: 'radio', name: 'host', value: host.id, checked: host === hosts[0] }),
+      create('strong', { textContent: host.name }), create('span', { textContent: host.description })));
+    byId('hostChoice').append(create('option', { value: host.id, textContent: host.name }));
+  }
+  let hasChosenHost = false; // Until then the last choice is selected
+  byId('startHosts').onchange = () => { hasChosenHost = true; };
+
+  let state = null;
+  let shownInfoKey = '';
+  let shownHistoryKey = '';
+
+  function selectTab(name) {
+    for (const button of document.querySelectorAll('nav button')) {
+      button.setAttribute('aria-selected', String(button.dataset.tab === name));
+      byId(`tab-${button.dataset.tab}`).hidden = button.dataset.tab !== name;
+    }
+    scrollTo(0, 0);
+  }
+  for (const button of document.querySelectorAll('nav button')) button.onclick = () => selectTab(button.dataset.tab);
+  selectTab('song');
+
+  const factList = (facts) => facts.length === 0 ? [] : [
+    create('dl', {}, ...facts.flatMap((fact) => [create('dt', { textContent: fact.label }), create('dd', { textContent: fact.value })])),
+  ];
+  // Long texts start shortened, further chapters can be opened
+  const articleElements = (article) => {
+    if (!article) return [];
+    const [intro, ...sections] = article.sections;
+    const paragraphs = (intro?.text ?? '').split(/\n+/).filter(Boolean);
+    const paragraphElements = (texts) => texts.map((text) => create('p', { className: 'text', textContent: text }));
+    return [
+      ...paragraphElements(paragraphs.slice(0, 2)),
+      ...(paragraphs.length > 2 ? [create('details', {}, create('summary', { textContent: 'Read more' }), ...paragraphElements(paragraphs.slice(2)))] : []),
+      ...sections.map((section) => create('details', {}, create('summary', { textContent: section.heading }), ...paragraphElements(section.text.split(/\n+/).filter(Boolean)))),
+      create('p', { className: 'source' },
+        'Source: ', create('a', { href: article.url, target: '_blank', rel: 'noopener', textContent: article.source })),
+    ];
+  };
+  const emptyText = (text) => create('p', { className: 'empty', textContent: text });
+
+  // Placeholders in the shape of the content that is still loading
+  const shape = (className, width = '') => {
+    const element = create('div', { className });
+    element.style.width = width;
+    return element;
+  };
+  const lines = (...widths) => widths.map((width) => shape('line', width));
+  const skeleton = (...shapes) => {
+    const element = create('div', { className: 'skeleton' }, ...shapes);
+    element.setAttribute('role', 'img');
+    element.setAttribute('aria-label', 'Loading info');
+    return element;
+  };
+  const textSkeleton = () => skeleton(...lines('100%', '94%', '98%', '90%', '65%'), shape('gap'));
+
+  function showInfo(info) {
+    const isLoading = !info?.isComplete;
+    if (!state.song) {
+      byId('songInfo').replaceChildren(emptyText('Info shows up here once a song is playing.'));
+      byId('artistInfo').replaceChildren();
+      byId('comments').replaceChildren();
+      return;
+    }
+    if (isLoading) {
+      byId('comments').replaceChildren(create('h2', { textContent: 'Comments' }), skeleton(...lines('22%', '70%'), shape('gap'), ...lines('18%', '62%'), shape('gap'), ...lines('25%', '74%')));
+    } else {
+      const comments = info.comments;
+      byId('comments').replaceChildren(
+        create('h2', { textContent: comments?.count || 'Comments' }),
+        ...(comments ? [
+          create('p', { className: 'source' }, 'From YouTube: ', create('a', { href: comments.url, target: '_blank', rel: 'noopener', textContent: comments.videoTitle })),
+          create('div', { className: 'commentList' }, ...comments.entries.map((entry) => create('div', { className: 'comment' },
+            create('span', { className: 'source', textContent: [entry.author, entry.time, entry.likes ? `${entry.likes} likes` : ''].filter(Boolean).join(' · ') }),
+            create('p', { textContent: entry.text })))),
+        ] : [emptyText('No comments found for this song.')]),
+      );
+    }
+    if (!info) {
+      byId('songInfo').replaceChildren(create('h2', { textContent: 'Song' }), skeleton(...lines('70%', '55%', '62%', '48%'), shape('gap')), textSkeleton());
+      byId('artistInfo').replaceChildren(
+        create('h2', { textContent: state.song.artist }),
+        skeleton(shape('image'), ...lines('58%', '40%', '66%'), shape('gap')),
+        textSkeleton(),
+        skeleton(create('div', { className: 'tiles' }, ...Array.from({ length: 4 }, () => create('div')))),
+      );
+      return;
+    }
+    const songElements = [
+      create('h2', { textContent: 'Song' }),
+      ...factList(info.songFacts),
+      ...(isLoading ? [textSkeleton()] : articleElements(info.songArticle)),
+      ...(info.albumArticle ? [create('h3', { textContent: `Album: ${info.albumArticle.title}` }), ...articleElements(info.albumArticle)] : []),
+    ];
+    if (songElements.length === 1) songElements.push(emptyText('Nothing found about this song.'));
+
+    const artistElements = [
+      create('h2', { textContent: state.song.artist }),
+      ...(info.artistImageUrl ? [create('img', { className: 'photo', src: info.artistImageUrl, alt: '' })] : []),
+      ...(isLoading ? [skeleton(...lines('58%', '40%', '66%'), shape('gap')), textSkeleton()] : [...factList(info.artistFacts), ...articleElements(info.artistArticle)]),
+      ...(info.links.length > 0 ? [create('div', { className: 'links' }, ...info.links.map((link) => create('a', { href: link.url, target: '_blank', rel: 'noopener', textContent: link.label })))] : []),
+      ...(info.topSongs.length > 0 ? [create('h3', { textContent: 'Most popular songs' }), create('ol', {}, ...info.topSongs.map((title) => create('li', { textContent: title })))] : []),
+      ...(info.albums.length > 0 ? [
+        create('h3', { textContent: 'Albums' }),
+        create('div', { className: 'albums' }, ...info.albums.map((album) => create('div', {},
+          create('img', { src: album.imageUrl, alt: '', loading: 'lazy' }), album.title, create('span', { textContent: album.year })))),
+      ] : []),
+      ...(info.relatedArtists.length > 0 ? [create('h3', { textContent: 'Similar artists' }), create('p', { textContent: info.relatedArtists.join(', ') })] : []),
+    ];
+    if (artistElements.length === 1) artistElements.push(emptyText('Nothing found about this artist.'));
+    byId('songInfo').replaceChildren(...songElements);
+    byId('artistInfo').replaceChildren(...artistElements);
+  }
+
+  function showHistory() {
+    const timeElement = (time) => create('time', { textContent: new Date(time).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) });
+    byId('tab-history').replaceChildren(
+      create('h2', { textContent: 'Announcements' }),
+      ...(state.moderationHistory.length > 0
+        ? state.moderationHistory.map((entry) => create('div', { className: 'entry' }, timeElement(entry.time), create('span', { textContent: entry.text })))
+        : [emptyText('No announcements yet.')]),
+      create('h2', { textContent: 'Songs played' }),
+      ...(state.songHistory.length > 0
+        ? state.songHistory.map((entry) => create('div', { className: 'entry' }, timeElement(entry.time), create('span', { textContent: `${entry.title} – ${entry.artist}` })))
+        : [emptyText('No songs yet.')]),
+    );
+  }
+
+  async function refresh() {
+    try {
+      state = await (await fetch('/state')).json();
+    } catch {
+      state = { radio: 'unreachable' };
+    }
+    // Without the launcher the moderator answers directly and there is no radio field
+    const isRunning = state.radio === undefined || state.radio === 'running';
+    byId('startScreen').hidden = isRunning;
+    byId('header').hidden = !isRunning;
+    byId('content').hidden = !isRunning;
+    byId('stop').hidden = state.radio !== 'running';
+    if (!isRunning) {
+      const texts = {
+        stopped: state.hasExtension ? 'Plays from YouTube Music in this browser.' : 'Plays from the Pear app. With the browser extension it can play from YouTube Music in this browser.',
+        starting: 'Starting …',
+        unreachable: 'The background service does not answer.',
+      };
+      byId('startText').textContent = state.radioError ? 'The radio stopped unexpectedly.' : texts[state.radio];
+      byId('start').hidden = state.radio === 'unreachable';
+      byId('start').disabled = state.radio === 'starting';
+      byId('startHosts').hidden = state.radio !== 'stopped';
+      const lastHost = document.querySelector(`#startHosts input[value="${hosts.find((host) => host.id === state.lastHostId)?.id ?? hosts[0].id}"]`);
+      if (!hasChosenHost && !lastHost.checked) lastHost.checked = true;
+      byId('startError').hidden = !state.radioError;
+      byId('startError').textContent = state.radioError ?? '';
+      shownInfoKey = '';
+      shownHistoryKey = '';
+      return;
+    }
+    const { song, settings } = state;
+    if (song) {
+      byId('title').textContent = song.title;
+      byId('artist').textContent = song.artist;
+      byId('cover').hidden = !song.imageUrl;
+      if (song.imageUrl && byId('cover').src !== song.imageUrl) byId('cover').src = song.imageUrl;
+      byId('progress').style.width = `${song.durationSeconds ? Math.min(100, song.elapsedSeconds / song.durationSeconds * 100) : 0}%`;
+      const timeText = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+      byId('elapsed').textContent = timeText(Math.min(song.elapsedSeconds, song.durationSeconds));
+      byId('duration').textContent = timeText(song.durationSeconds);
+      byId('toggle').setAttribute('aria-label', song.isPaused ? 'Play' : 'Pause');
+      byId('toggleIcon').setAttribute('d', song.isPaused ? 'M7 4.5v15l12.5-7.5z' : 'M6.5 5h4v14h-4zM13.5 5h4v14h-4z');
+    }
+    for (const id of ['previous', 'toggle', 'next']) byId(id).disabled = !song || state.isSpeaking;
+    byId('skip').hidden = !state.isSpeaking;
+
+    let status = `Next announcement after ${state.songsUntilBreak} more songs`;
+    if (state.songsUntilBreak === 1) status = 'Next announcement after one more song';
+    if (state.songsUntilBreak === 0) status = 'Announcement at the next song change';
+    if (!settings.isEnabled) status = 'Hosts are switched off';
+    if (state.isPreparing) status = 'Preparing the announcement …';
+    if (state.isSpeaking) status = `${state.moderationHistory[0]?.host ?? 'The host'} is on air`;
+    if (!state.isPlayerReachable) status = 'No connection to the music app';
+    if (byId('status').textContent !== status) byId('status').textContent = status;
+
+    const latestModeration = state.moderationHistory[0];
+    byId('moderation').hidden = !latestModeration;
+    byId('noModeration').hidden = Boolean(latestModeration);
+    if (latestModeration) {
+      byId('moderationLabel').textContent = `${latestModeration.host}${state.isSpeaking ? ' is on air' : ', last announcement'}`;
+      if (byId('moderationText').textContent !== latestModeration.text) byId('moderationText').textContent = latestModeration.text;
+    }
+
+    if (document.activeElement !== byId('hostChoice')) byId('hostChoice').value = settings.hostId;
+    byId('isTestMode').checked = state.isTestMode;
+    byId('isEnabled').checked = settings.isEnabled;
+    for (const id of ['minSongs', 'maxSongs', 'voicePercent', 'storyPercent', 'yearPercent']) {
+      if (document.activeElement !== byId(id)) byId(id).value = settings[id];
+    }
+    for (const id of ['voicePercent', 'storyPercent', 'yearPercent']) byId(`${id}Text`).textContent = `${byId(id).value} %`;
+
+    // Only rebuild when something changed, so opened sections and text selections stay
+    const infoKey = `${song?.videoId}|${state.infoStage}`;
+    if (infoKey !== shownInfoKey) {
+      const info = state.infoStage > 0 ? await (await fetch('/info')).json() : null;
+      showInfo(info);
+      shownInfoKey = infoKey;
+    }
+    const historyKey = `${state.songHistory[0]?.time}|${state.moderationHistory[0]?.time}`;
+    if (historyKey !== shownHistoryKey) {
+      showHistory();
+      shownHistoryKey = historyKey;
+    }
+  }
+
+  const control = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) }).then(refresh).catch(() => {});
+  byId('start').onclick = () => {
+    control('/start', { hostId: document.querySelector('#startHosts input:checked').value });
+    hasChosenHost = false;
+  };
+  byId('stop').onclick = () => control('/stop', {});
+  byId('previous').onclick = () => sendAction({ type: 'previous' });
+  byId('toggle').onclick = () => sendAction({ type: 'toggle-play' });
+  byId('next').onclick = () => sendAction({ type: 'next' });
+  byId('skip').onclick = () => sendAction({ type: 'stop-speech' });
+  byId('isTestMode').onchange = (event) => sendAction({ type: 'test-mode', isEnabled: event.target.checked });
+  byId('hostChoice').onchange = (event) => {
+    sendAction({ type: 'settings', settings: { hostId: event.target.value } });
+    event.target.blur();
+  };
+  byId('isEnabled').onchange = (event) => sendAction({ type: 'settings', settings: { isEnabled: event.target.checked } });
+  for (const id of ['minSongs', 'maxSongs', 'voicePercent', 'storyPercent', 'yearPercent']) {
+    byId(id).onchange = (event) => {
+      if (event.target.value) sendAction({ type: 'settings', settings: { [id]: Number(event.target.value) } });
+    };
+  }
+  for (const id of ['voicePercent', 'storyPercent', 'yearPercent']) byId(id).oninput = () => { byId(`${id}Text`).textContent = `${byId(id).value} %`; };
+
+  refresh();
+  setInterval(refresh, 1000);
+</script>
+</body>
+</html>

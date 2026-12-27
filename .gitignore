@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+# Built with: npm run pack-extension
+radio-hosts.xpi
+# Personal state
+settings.json
+told-topics.json
+song-info-cache*.json
+volume-backup.json

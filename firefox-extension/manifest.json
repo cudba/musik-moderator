@@ -1,0 +1,43 @@
+{
+  "manifest_version": 2,
+  "name": "Radio hosts for YouTube Music",
+  "version": "1.1.2",
+  "description": "Connects YouTube Music to the local radio hosts on this computer.",
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "radio-hosts@musik-moderator.local",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "button.js",
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "css": [
+        "button.css"
+      ]
+    }
+  ],
+  "web_accessible_resources": [
+    "view.html"
+  ]
+}
