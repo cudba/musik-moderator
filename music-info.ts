@@ -369,8 +369,12 @@ export async function getLatestRelease(song: Song): Promise<string> {
 
 async function loadCredits(title: string, artist: string): Promise<Fact[]> {
   const query = `recording:"${title.replaceAll('"', '')}" AND artist:"${artist.replaceAll('"', '')}"`;
-  const search = recordOf(await fetchMusicBrainz(`recording?${new URLSearchParams({ query, limit: '10', fmt: 'json' })}`));
-  const match = recordsOf(search.recordings).find((recording) => normalize(textOf(recording.title)) === normalize(title));
+  const search = recordOf(await fetchMusicBrainz(`recording?${new URLSearchParams({ query, limit: '50', fmt: 'json' })}`));
+  // The oldest studio recording. Live versions and remixes have other places and producers.
+  const match = recordsOf(search.recordings)
+    .filter((recording) => normalize(textOf(recording.title)) === normalize(title)
+      && !/live|remix|demo|session|instrumental/i.test(textOf(recording.disambiguation)) && textOf(recording['first-release-date']) !== '')
+    .sort((first, second) => textOf(first['first-release-date']).localeCompare(textOf(second['first-release-date'])))[0];
   if (!match) return [];
   const recording = recordOf(await fetchMusicBrainz(`recording/${textOf(match.id)}?inc=artist-rels+place-rels+work-rels+work-level-rels&fmt=json`));
   const relations = recordsOf(recording.relations);
@@ -424,7 +428,7 @@ async function loadMusicBrainz(artist: string) {
 const cachedInfos = new Map<string, Promise<SongInfo>>();
 
 // Complete infos are kept on disk, so every song is only looked up once
-const infoCachePath = join(import.meta.dirname, 'song-info-cache-2.json');
+const infoCachePath = join(import.meta.dirname, 'song-info-cache-3.json');
 const isSongInfo = (value: unknown): value is SongInfo =>
   isRecord(value) && 'songArticle' in value && Array.isArray(value.albums) && 'comments' in value && Array.isArray(value.songFacts) && Array.isArray(value.links);
 const savedInfos = new Map<string, SongInfo>();
@@ -514,6 +518,11 @@ export function getSongInfo(song: Song, onFastPart?: (info: SongInfo) => void): 
         return;
       }
       savedInfos.set(cacheKey, buildInfo(musicBrainzPart));
+      // The launcher and the moderator use the same file, so keep what the other one has added
+      const currentJson: unknown = JSON.parse(await readFile(infoCachePath, 'utf8').catch(() => '[]'));
+      for (const entry of recordsOf(currentJson)) {
+        if (isSongInfo(entry.info) && !savedInfos.has(textOf(entry.key))) savedInfos.set(textOf(entry.key), entry.info);
+      }
       cachedInfos.delete(cacheKey);
       const entries = [...savedInfos].slice(-1000).map(([key, savedInfo]) => ({ key, info: savedInfo }));
       await writeFile(infoCachePath, JSON.stringify(entries));

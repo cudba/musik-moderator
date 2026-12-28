@@ -29,6 +29,22 @@ function handleVolumeChange(event) {
   report();
 }
 
+// LIKE, DISLIKE or INDIFFERENT
+const getLikeRenderer = () => document.querySelector('ytmusic-player-bar #like-button-renderer') ?? document.querySelector('#like-button-renderer');
+const readLikeStatus = () => getLikeRenderer()?.getAttribute('like-status') ?? '';
+
+function toggleLike() {
+  const renderer = getLikeRenderer();
+  if (!renderer) return;
+  const statusBefore = readLikeStatus();
+  renderer.querySelector('#button-shape-like button, .like button, button.like, .like')?.click();
+  setTimeout(() => {
+    // In case the page has a different button by now, use the same function as the page itself
+    if (readLikeStatus() === statusBefore) renderer.wrappedJSObject.updateLikeStatus?.(statusBefore === 'LIKE' ? 'INDIFFERENT' : 'LIKE');
+    setTimeout(report, 300);
+  }, 700);
+}
+
 function readSong() {
   const player = getPlayer();
   const data = player?.getVideoData?.();
@@ -44,6 +60,7 @@ function readSong() {
     album: String((isMetadataCurrent && metadata.album) || ''),
     imageUrl: String(artwork?.[artwork.length - 1]?.src ?? `https://i.ytimg.com/vi/${data.video_id}/hqdefault.jpg`),
     mediaType: String(musicVideoType),
+    likeStatus: readLikeStatus(),
     isPaused: getVideo()?.paused ?? true,
     durationSeconds: Number(player.getDuration?.()) || 0,
     elapsedSeconds: Number(player.getCurrentTime?.()) || 0,
@@ -76,6 +93,7 @@ const commands = {
   next: () => document.querySelector('.next-button.ytmusic-player-bar')?.click(),
   previous: () => document.querySelector('.previous-button.ytmusic-player-bar')?.click(),
   'seek-to': (seconds) => getPlayer()?.seekTo(seconds),
+  'toggle-like': toggleLike,
   duck: (factor) => {
     const wasOnAir = duckFactor < 1;
     duckFactor = factor;

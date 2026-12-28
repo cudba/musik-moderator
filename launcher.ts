@@ -1,10 +1,11 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { getSongInfo, type SongInfo } from './music-info.ts';
 
 // Small background service: serves the panel all the time, and starts and stops the moderator from there.
 const execFileAsync = promisify(execFile);
@@ -154,6 +155,77 @@ async function stopModerator(): Promise<void> {
   clearTimeout(forceTimer);
 }
 
+// For the Mac widget. The song comes from the extension, so this also works while the radio is stopped.
+async function getWidgetState(): Promise<object> {
+  const state: unknown = moderator
+    ? await fetch(`${moderatorUrl}/state`, { signal: AbortSignal.timeout(3000) }).then((result) => result.json()).catch(() => null)
+    : null;
+  const radio = isRecord(state) ? state : {};
+  const song = isRecord(extensionState.song) ? extensionState.song : null;
+  const lastModeration = Array.isArray(radio.moderationHistory) && isRecord(radio.moderationHistory[0]) ? radio.moderationHistory[0] : {};
+  return {
+    isConnected: extension !== null,
+    song: song && {
+      videoId: song.videoId, title: song.title, artist: song.artist, imageUrl: song.imageUrl,
+      isPaused: song.isPaused === true, isLiked: song.likeStatus === 'LIKE', isAi: radio.isAiSong === true,
+    },
+    isRadioRunning: moderator !== null,
+    isOnAir: isRecord(radio.settings) && radio.settings.isEnabled === true,
+    talkingHost: radio.isSpeaking === true ? lastModeration.host ?? '' : '',
+  };
+}
+
+// The same background info as in the radio view. While the radio is stopped it is looked up here, only when asked for.
+let widgetInfo: (SongInfo & { videoId: string }) | null = null;
+let requestedInfoVideoId = '';
+async function getWidgetInfo(): Promise<unknown> {
+  const song = extensionState.song;
+  if (!isRecord(song) || typeof song.videoId !== 'string' || typeof song.title !== 'string' || typeof song.artist !== 'string') return null;
+  const { videoId, title, artist } = song;
+  if (moderator) {
+    const info: unknown = await fetch(`${moderatorUrl}/info`, { signal: AbortSignal.timeout(3000) }).then((result) => result.json()).catch(() => null);
+    return isRecord(info) && info.videoId === videoId ? info : null;
+  }
+  if (requestedInfoVideoId !== videoId) {
+    requestedInfoVideoId = videoId;
+    widgetInfo = null;
+    const showInfo = (info: SongInfo): void => {
+      if (requestedInfoVideoId === videoId) widgetInfo = { ...info, videoId };
+    };
+    const album = typeof song.album === 'string' ? song.album : '';
+    getSongInfo({ videoId, title, artist, album, isPaused: false, mediaType: '', imageUrl: '', durationSeconds: 0, elapsedSeconds: 0 }, showInfo)
+      .then(showInfo)
+      .catch((error: unknown) => {
+        requestedInfoVideoId = '';
+        console.log(`Widget info: ${String(error)}`);
+      });
+  }
+  return widgetInfo;
+}
+
+async function handleWidgetAction(action: unknown): Promise<void> {
+  const type = isRecord(action) ? action.type : '';
+  if (type === 'show-tab') {
+    sendToExtension({ type: 'show-tab' });
+  } else if (type === 'on-air' && isRecord(action) && !moderator) {
+    if (action.isEnabled !== true) return;
+    // The hosts may have been off air when the radio was stopped
+    const settingsPath = join(import.meta.dirname, 'settings.json');
+    const savedSettings: unknown = JSON.parse(await readFile(settingsPath, 'utf8').catch(() => '{}'));
+    await writeFile(settingsPath, JSON.stringify({ ...(isRecord(savedSettings) ? savedSettings : {}), isEnabled: true }, null, 2));
+    startModerator('');
+  } else if (type === 'on-air' && isRecord(action)) {
+    await fetch(`${moderatorUrl}/action`, {
+      method: 'POST',
+      headers: { Origin: moderatorUrl },
+      body: JSON.stringify({ type: 'settings', settings: { isEnabled: action.isEnabled === true } }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } else if (type === 'toggle-like' || type === 'toggle-play' || type === 'next') {
+    sendToExtension({ type: 'command', name: type });
+  }
+}
+
 const server = createServer(async (request, response) => {
   const sendJson = (payload: unknown): void => {
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -203,6 +275,18 @@ const server = createServer(async (request, response) => {
       }
       const choice: unknown = body ? JSON.parse(body) : null;
       startModerator(isRecord(choice) && typeof choice.hostId === 'string' ? choice.hostId : '');
+      sendJson({ ok: true });
+    } else if (route === 'GET /widget') {
+      sendJson(await getWidgetState());
+    } else if (route === 'GET /widget/info') {
+      sendJson(await getWidgetInfo());
+    } else if (route === 'POST /widget') {
+      let body = '';
+      for await (const chunk of request) {
+        body += String(chunk);
+        if (body.length > 10_000) throw new Error('Request too large');
+      }
+      await handleWidgetAction(JSON.parse(body));
       sendJson({ ok: true });
     } else if (route === 'POST /stop') {
       await stopModerator();

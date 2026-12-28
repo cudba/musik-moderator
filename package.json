@@ -12,7 +12,8 @@
     "install-service": "./install-service.sh",
     "restart-service": "launchctl kickstart -k gui/$(id -u)/local.musik-moderator.launcher",
     "pack-extension": "cd firefox-extension && rm -f ../radio-hosts.xpi && zip -q -X -r ../radio-hosts.xpi . -x '.*'",
-    "download-voice-model": "~/.local/share/uv/tools/mlx-audio/bin/python -c \"from huggingface_hub import snapshot_download; snapshot_download('mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit')\""
+    "download-voice-model": "~/.local/share/uv/tools/mlx-audio/bin/python -c \"from huggingface_hub import snapshot_download; snapshot_download('mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit')\"",
+    "build-widget": "./mac-widget/build.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

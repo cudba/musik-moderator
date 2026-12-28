@@ -10,6 +10,16 @@ const send = (message) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 };
 
+async function showTab() {
+  const tab = activeTab?.sender.tab;
+  if (!tab) {
+    browser.tabs.create({ url: 'https://music.youtube.com/' });
+    return;
+  }
+  await browser.tabs.update(tab.id, { active: true });
+  await browser.windows.update(tab.windowId, { focused: true });
+}
+
 function connect() {
   socket = new WebSocket(serviceUrl);
   socket.onopen = () => {
@@ -24,6 +34,8 @@ function connect() {
       for (const tab of tabs) tab.postMessage(message);
     } else if (message.type === 'open-tab') {
       if (tabs.size === 0) browser.tabs.create({ url: 'https://music.youtube.com/' });
+    } else if (message.type === 'show-tab') {
+      showTab();
     } else {
       activeTab?.postMessage(message);
     }

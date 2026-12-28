@@ -803,7 +803,7 @@ const panelServer = createServer(async (request, response) => {
         songsUntilBreak: Math.max(0, songsUntilBreak - playedSongs.length),
       });
     } else if (request.method === 'GET' && request.url === '/info') {
-      sendJson(currentInfo);
+      sendJson(currentInfo && { ...currentInfo, videoId: currentSong?.videoId });
     } else if (request.method === 'POST' && request.url === '/action') {
       let body = '';
       for await (const chunk of request) {

@@ -61,13 +61,24 @@ This is a personal project, built for one setup. It works for me, but expect rou
 
 To hear a sample without the browser, run `npm run demo`.
 
+### Mac widget (optional)
+
+A small floating window that shows what is playing, with buttons for like, pause, next and on air. The arrow opens the background info about the song and artist. It needs the browser extension and Apple's command line tools (`xcode-select --install`).
+
+```bash
+npm run build-widget
+open "$HOME/Applications/Radio Widget.app"
+```
+
+`Ctrl+Option+L` likes the current song and `Ctrl+Option+R` shows or hides the widget, in every app. The icon in the menu bar has more options, such as opening it at login.
+
 ### Uninstall
 
 ```bash
 ./install-service.sh uninstall
 ```
 
-Then remove the extension, the folder, and the models if you don't need them for anything else.
+Then remove the extension, the widget, the folder, and the models if you don't need them for anything else.
 
 ## How it works
 
@@ -78,6 +89,7 @@ Then remove the extension, the folder, and the models if you don't need them for
 | `music-info.ts` | Collects info about songs and artists. |
 | `speak.py` | Speaks a text with one of the voices in `voices/`, using [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) through [mlx-audio](https://github.com/Blaizzy/mlx-audio). |
 | `panel.html` | The radio view. |
+| `mac-widget/` | The floating widget for the Mac. |
 | `firefox-extension/` | Reads and controls the player on music.youtube.com and adds the radio button. |
 
 The voices are synthetic. They were created with Qwen3-TTS from written descriptions, not from recordings of real people.
@@ -91,6 +103,7 @@ Without the extension, the radio plays through the [Pear Desktop](https://github
 | `panel.html` | reload the page |
 | `moderator.ts`, `music-info.ts`, `speak.py` | Stop and Start in the radio view |
 | `launcher.ts` | `npm run restart-service` |
+| `mac-widget/` | quit the widget, `npm run build-widget`, open it again |
 | `firefox-extension/` | raise the version in `manifest.json`, `npm run pack-extension`, install it again |
 
 The log is in `~/Library/Logs/Radio.log`.
