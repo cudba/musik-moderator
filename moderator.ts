@@ -35,7 +35,7 @@ type Host = (typeof hosts)[number];
 let isTestMode = process.argv.includes('--test');
 
 // Changed in the panel and saved in settings.json
-const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, secondsUntilSongCounts: 45, yearPercent: 25, storyPercent: 20, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
+const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, secondsUntilSongCounts: 45, yearPercent: 25, storyPercent: 20, introPercent: 35, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
 
 function applySettings(changes: unknown): void {
   if (!isRecord(changes)) return;
@@ -48,6 +48,7 @@ function applySettings(changes: unknown): void {
   settings.maxSongs = Math.max(settings.minSongs, clamp(changes.maxSongs, 1, 10, settings.maxSongs));
   // Songs skipped before this don't count as played
   settings.secondsUntilSongCounts = clamp(changes.secondsUntilSongCounts, 5, 300, settings.secondsUntilSongCounts);
+  settings.introPercent = clamp(changes.introPercent, 0, 100, settings.introPercent);
   settings.storyPercent = clamp(changes.storyPercent, 0, 100, settings.storyPercent);
   settings.voicePercent = clamp(changes.voicePercent, 30, 200, settings.voicePercent);
   settings.musicVolume = clamp(changes.musicVolume, 0, 100, settings.musicVolume);
@@ -177,12 +178,55 @@ async function askTextModel(systemPrompt: string, userPrompt: string): Promise<s
     .replace(/\s+/g, ' ').trim();
 }
 
+// Articles about a song start with whose song it is. If that is someone else, this is a cover, and the model mixes them up
+// unless it is told.
+function coverHint(song: NamedSong, info: SongInfo | null): string {
+  const firstSentence = info?.songArticle?.sections[0]?.text.split(/\.\s/)[0] ?? '';
+  const artist = mainArtistOf(song);
+  if (!firstSentence || firstSentence.toLowerCase().includes(artist.toLowerCase())) return '';
+  return `Important: ${artist} did not write this song, this is a cover version. The notes about the song are about the original by other people. Say that it is a cover and whose song it originally is, and never credit ${artist} with writing it.\n`;
+}
+
+// One sentence that leads into the next song without naming it yet. Empty if there is nothing to say.
+async function writeIntro(upcomingSong: NamedSong, host: Host): Promise<string> {
+  const song: Song = { ...upcomingSong, album: '', isPaused: false, mediaType: '', imageUrl: '', durationSeconds: 0, elapsedSeconds: 0 };
+  // Slow sources shouldn't delay the moderation
+  const info = await Promise.race([getSongInfo(song), sleep(12_000, null)]);
+  const textFrom = (article: SongInfo['songArticle'] | undefined, length: number): string =>
+    (article?.sections ?? []).slice(0, 3).map((section) => section.text).join('\n').slice(0, length);
+  const songText = textFrom(info?.songArticle, 1500);
+  const artistText = textFrom(info?.artistArticle, 1200);
+  if (songText.length + artistText.length < 80) return '';
+
+  const opening = pickPhrase('intro', ['This next one ...', 'The next song ...', 'Now something from ...', 'We move on to ...', 'What comes now ...', 'Next is a song ...']);
+  const introPrompt = `Write exactly one sentence of at most 25 words that leads into the next song on the radio. Begin with: ${opening}
+Pick one concrete, interesting detail from the notes, for example where the artist comes from or how the song came about.
+Use only the notes and stick exactly to them.
+${coverHint(upcomingSong, info)}Do not mention the title of the song or the name of the artist, they are announced right after your sentence.
+
+The next song: ${titleOf(upcomingSong)} by ${upcomingSong.artist}
+
+Notes:
+${[songText ? `The song:\n${songText}` : '', artistText ? `The artist:\n${artistText}` : ''].filter(Boolean).join('\n\n')}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const intro = await askTextModel(`${host.character} You are live on air and talk to one single listener.
+Write only the spoken text, in English: relaxed and natural, the way people really talk.
+No hype, no questions, no judgement. No quotation marks, emojis, stage directions or formatting.`, introPrompt);
+    // Short titles can also be ordinary words
+    const namesSong = [titleOf(upcomingSong), mainArtistOf(upcomingSong)].some((name) => name.length > 6 && intro.toLowerCase().includes(name.toLowerCase()));
+    if (intro.length >= 30 && intro.length <= 220 && /^[A-Z].*[.!]$/.test(intro) && !namesSong) return intro;
+    log(`Einleitung verworfen: ${intro}`);
+  }
+  return '';
+}
+
 async function writeModeration(
   songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host, forceStory = false,
 ): Promise<string> {
   // Now and then a longer story about one of the songs, otherwise sometimes the year of one of the songs
   let storySource = '';
   let storyTopic = '';
+  let coverNote = '';
   const toldTopicsJson: unknown = JSON.parse(await readFile(toldTopicsPath, 'utf8').catch(() => '[]'));
   const toldTopics = Array.isArray(toldTopicsJson) ? toldTopicsJson.filter((entry) => typeof entry === 'string') : [];
   if (forceStory || Math.random() * 100 < settings.storyPercent) {
@@ -206,6 +250,7 @@ async function writeModeration(
           latestRelease,
         ].filter(Boolean).join('\n\n');
         storyTopic = artist;
+        coverNote = coverHint(song, info);
       }
     }
   }
@@ -232,8 +277,7 @@ async function writeModeration(
     const storyPrompt = `You just said: "${played[played.length - 1]}"
 Continue with facts about this song or its artist. Your first sentence already is a fact, without any introduction or announcement that you are going to tell something.
 Tell three or four interesting facts that belong together, in about five complete sentences, 75 to 85 words in total. Facts and little stories, not praise, and no list of dates and numbers.
-If the notes are about the original version by another artist, say so.
-${/ release, /.test(storySource) ? 'Also work in the release at the end of the notes, only by saying that it came out or is coming, and when. It may be a reissue or archive release, so do not call it new music.\n' : ''}Use only these notes, stick exactly to them, and leave out what is unclear.
+${coverNote}${/ release, /.test(storySource) ? 'Also work in the release at the end of the notes, only by saying that it came out or is coming, and when. It may be a reissue or archive release, so do not call it new music.\n' : ''}Use only these notes, stick exactly to them, and leave out what is unclear.
 Do not repeat which songs were played, and do not announce another song. Say "this song", "she", "he" or "the band" instead of repeating the title.
 
 Notes:
@@ -261,6 +305,23 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
     }
   }
 
+  // Sometimes the next song gets a short introduction, and is only named after it
+  const intro = upcomingSong && Math.random() * 100 < settings.introPercent
+    ? await writeIntro(upcomingSong, host).catch((error: unknown) => {
+        log(`Keine Einleitung: ${String(error)}`);
+        return '';
+      })
+    : '';
+  if (upcomingSong && intro) {
+    const played = await writeAnnouncement(songs, null, isLastStillPlaying, host);
+    const name = `${titleOf(upcomingSong)} by ${upcomingSong.artist}`;
+    return `${played} ${intro} ${pickPhrase('after-intro', [`Here's ${name}.`, `This is ${name}.`, `Here comes ${name}.`, `It's ${name}.`])}`;
+  }
+  return writeAnnouncement(songs, upcomingSong, isLastStillPlaying, host);
+}
+
+// What played and what comes next, without background
+async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host): Promise<string> {
   const datedIndex = Math.random() * 100 < settings.yearPercent ? Math.floor(Math.random() * songs.length) : -1;
   // MusicBrainz is often slow, so don't let the year delay the moderation
   const year = datedIndex >= 0 ? await Promise.race([getReleaseYear(songs[datedIndex]), sleep(4000, 0)]) : 0;

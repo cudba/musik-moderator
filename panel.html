@@ -15,6 +15,7 @@
     --muted: light-dark(#6b655b, #a39c90);
     --line: light-dark(#ddd8ce, #37332d);
     --accent: light-dark(#a8420f, #f39a5f);
+    --onAir: light-dark(#d3202a, #ff4d55);
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -63,6 +64,12 @@
   .hosts input { position: absolute; opacity: 0; }
   .hosts strong, .hosts span { display: block; }
   .hosts span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .onAir { justify-content: flex-start; gap: 8px; padding: 3px 12px 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .onAir input { position: absolute; opacity: 0; }
+  .onAir span { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .onAir:has(:checked) { color: var(--text); border-color: var(--onAir); }
+  .onAir :checked + span { background: var(--onAir); box-shadow: 0 0 8px var(--onAir); }
+  .onAir:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .live select { max-width: none; padding: 3px 8px; }
   .start pre { max-width: min(80vw, 640px); margin: 12px 0 0; padding: 12px 16px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: 12px; background: var(--surface); border-radius: 8px; }
   /* Inside YouTube Music, which has its own player bar and is always dark */
@@ -130,7 +137,7 @@
       <button role="tab" data-tab="history">History</button>
       <button role="tab" data-tab="settings">Settings</button>
     </nav>
-    <div class="live"><select id="hostChoice" aria-label="Host" title="The new host starts with the next announcement"></select><span class="status" id="status" role="status"></span><button id="skip" hidden>Skip</button><button id="stop" hidden>Stop</button></div>
+    <div class="live"><select id="hostChoice" aria-label="Host" title="The new host starts with the next announcement"></select><span class="status" id="status" role="status"></span><button id="skip" hidden>Skip</button><label class="onAir" title="Hosts talk between the songs"><input type="checkbox" role="switch" id="isEnabled"><span></span>On air</label><button id="stop" hidden>Stop</button></div>
   </div>
 </header>
 <main id="content" hidden>
@@ -156,14 +163,15 @@
   <section id="tab-history" hidden></section>
   <section id="tab-settings" hidden>
     <label>Test mode: talk at every song change <input type="checkbox" id="isTestMode"></label>
-    <label>Hosts switched on <input type="checkbox" id="isEnabled"></label>
     <label>Talk after at least this many songs <input type="number" id="minSongs" min="1" max="10"></label>
     <label>Talk after at most this many songs <input type="number" id="maxSongs" min="1" max="10"></label>
     <label>Count a song after this many seconds <input type="number" id="secondsUntilSongCounts" min="5" max="300" step="5"></label>
     <label><span>Host volume (<span id="voicePercentText"></span>)</span> <input type="range" id="voicePercent" min="30" max="200" step="10"></label>
     <label><span>How often with a longer story (<span id="storyPercentText"></span>)</span> <input type="range" id="storyPercent" min="0" max="100" step="10"></label>
+    <label><span>How often with an introduction to the next song (<span id="introPercentText"></span>)</span> <input type="range" id="introPercent" min="0" max="100" step="5"></label>
     <label><span>How often with the release year (<span id="yearPercentText"></span>)</span> <input type="range" id="yearPercent" min="0" max="100" step="10"></label>
     <h2>Debug</h2>
+    <p id="schedule"></p>
     <div class="moderation" id="moderation" hidden><span class="source" id="moderationLabel"></span><p id="moderationText"></p></div>
     <p class="empty" id="noModeration">No announcements yet.</p>
   </section>
@@ -365,12 +373,15 @@
     for (const id of ['previous', 'toggle', 'next']) byId(id).disabled = !song || state.isSpeaking;
     byId('skip').hidden = !state.isSpeaking;
 
-    let status = `Next announcement after ${state.songsUntilBreak} more songs`;
-    if (state.songsUntilBreak === 1) status = 'Next announcement after one more song';
-    if (state.songsUntilBreak === 0) status = 'Announcement at the next song change';
-    if (!settings.isEnabled) status = 'Hosts are switched off';
-    if (state.isPreparing) status = 'Preparing the announcement …';
-    if (state.isSpeaking) status = `${state.moderationHistory[0]?.host ?? 'The host'} is on air`;
+    let schedule = `Next announcement after ${state.songsUntilBreak} more songs`;
+    if (state.songsUntilBreak === 1) schedule = 'Next announcement after one more song';
+    if (state.songsUntilBreak === 0) schedule = 'Announcement at the next song change';
+    if (state.isPreparing) schedule = 'Preparing the announcement …';
+    if (!settings.isEnabled) schedule = 'No announcements, the hosts are off air';
+    if (byId('schedule').textContent !== schedule) byId('schedule').textContent = schedule;
+
+    let status = '';
+    if (state.isSpeaking) status = `${state.moderationHistory[0]?.host ?? 'The host'} is talking`;
     if (!state.isPlayerReachable) status = 'No connection to the music app';
     if (byId('status').textContent !== status) byId('status').textContent = status;
 
@@ -385,10 +396,10 @@
     if (document.activeElement !== byId('hostChoice')) byId('hostChoice').value = settings.hostId;
     byId('isTestMode').checked = state.isTestMode;
     byId('isEnabled').checked = settings.isEnabled;
-    for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'yearPercent']) {
+    for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) {
       if (document.activeElement !== byId(id)) byId(id).value = settings[id];
     }
-    for (const id of ['voicePercent', 'storyPercent', 'yearPercent']) byId(`${id}Text`).textContent = `${byId(id).value} %`;
+    for (const id of ['voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) byId(`${id}Text`).textContent = `${byId(id).value} %`;
 
     // Only rebuild when something changed, so opened sections and text selections stay
     const infoKey = `${song?.videoId}|${state.infoStage}`;
@@ -420,12 +431,12 @@
     event.target.blur();
   };
   byId('isEnabled').onchange = (event) => sendAction({ type: 'settings', settings: { isEnabled: event.target.checked } });
-  for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'yearPercent']) {
+  for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) {
     byId(id).onchange = (event) => {
       if (event.target.value) sendAction({ type: 'settings', settings: { [id]: Number(event.target.value) } });
     };
   }
-  for (const id of ['voicePercent', 'storyPercent', 'yearPercent']) byId(id).oninput = () => { byId(`${id}Text`).textContent = `${byId(id).value} %`; };
+  for (const id of ['voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) byId(id).oninput = () => { byId(`${id}Text`).textContent = `${byId(id).value} %`; };
 
   refresh();
   setInterval(refresh, 1000);
