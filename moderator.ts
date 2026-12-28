@@ -108,56 +108,42 @@ type NamedSong = Pick<Song, 'videoId' | 'title' | 'artist'>;
 // Punctuation at the end of a title would break up the sentence
 const titleOf = (song: NamedSong): string => cleanTitleOf(song).replace(/[.!?…]+$/, '');
 
-// Simple sentences without the LLM, used when it isn't available or makes a mistake
 let introducedHostId = ''; // The host whose name was already mentioned
 
-// One sentence per song, going back in time, so it stays clear which artist belongs to which song
-function earlierSentences(songs: Song[]): string[] {
-  return songs.slice(0, -1).reverse().map((song, index, earlierSongs) => {
-    const name = `${titleOf(song)} by ${song.artist}`;
-    if (index === 0) {
-      return pickPhrase('earlier', [
-        `Before that, you heard ${name}`,
-        `Earlier on, you had ${name}`,
-        `Right before it came ${name}`,
-        `A little earlier, it was ${name}`,
-        `And before that one, we had ${name}`,
-      ]);
-    }
-    if (index === earlierSongs.length - 1) {
-      return pickPhrase('earliest', [
-        `And this round started with ${name}`,
-        `And it all began with ${name}`,
-        `And the first one was ${name}`,
-        `And we got going with ${name}`,
-      ]);
-    }
-    return pickPhrase('further-back', [`Then, going further back, ${name}`, `And one before that, ${name}`, `Ahead of that, it was ${name}`]);
-  });
-}
-
-function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, year: number, datedIndex: number): string {
-  const nameOf = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
-  const names = songs.map((song, index) => nameOf(song) + (index === datedIndex && year > 0 ? ` from ${year}` : ''));
-  const last = names[names.length - 1];
-  const earlier = joinNames(names.slice(0, -1).reverse()); // Going back in time
-
-  let played: string;
-  if (isLastStillPlaying) {
-    played = pickPhrase('playing', [`This is ${last}`, `You're listening to ${last}`, `What you're hearing is ${last}`])
-      + (earlier ? pickPhrase('before', [`, and before that it was ${earlier}`, `, right after ${earlier}`]) : '');
-  } else if (songs.length === 1) {
-    played = pickPhrase('single', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`]);
-  } else {
-    // The song that just ended comes first, otherwise it sounds like the first one named was the last one played
-    const latest = pickPhrase('several', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`, `That last one was ${last}`]);
-    played = [latest, ...earlierSentences(songs)].join('. ');
+// The songs before the one that just ended, together in one sentence
+function earlierSentence(songs: Song[]): string {
+  const earlierSongs = songs.slice(0, -1).reverse(); // The most recent first
+  if (earlierSongs.length === 0) return '';
+  // Alternating the order keeps artist and song together when several are named in a row
+  const byArtist = (song: Song): string => `${titleOf(song)} by ${song.artist}`;
+  const withTitle = (song: Song): string => `${song.artist} with ${titleOf(song)}`;
+  const [recent, ...older] = earlierSongs;
+  if (older.length === 0) {
+    return pickPhrase('earlier-one', [
+      `Before that, you heard ${byArtist(recent)}`,
+      `Just before, it was ${withTitle(recent)}`,
+      `Earlier on, we had ${byArtist(recent)}`,
+      `And ahead of it, ${withTitle(recent)}`,
+      `It followed ${byArtist(recent)}`,
+    ]);
   }
-  const aiSong = findAiSong(songs);
-  if (aiSong) played += `. ${titleOf(aiSong)} was made with AI, by the way`;
-  if (!upcomingSong) return `${played}.`;
-  const upcoming = nameOf(upcomingSong);
-  return `${played}. ${pickPhrase('upcoming', [`Up next, ${upcoming}.`, `Now, here's ${upcoming}.`, `Coming up, ${upcoming}.`, `And now, ${upcoming}.`])}`;
+  const oldest = older[older.length - 1];
+  const between = older.slice(0, -1);
+  if (between.length === 0) {
+    return pickPhrase('earlier-two', [
+      `Just before, it was ${byArtist(recent)}, and ${withTitle(oldest)}`,
+      `Before that, we had ${byArtist(recent)} and ${byArtist(oldest)}`,
+      `Earlier on, there was ${withTitle(oldest)}, followed by ${byArtist(recent)}`,
+      `We started with ${byArtist(oldest)}, and then came ${withTitle(recent)}`,
+      `Before that, you heard ${withTitle(recent)}, and ${byArtist(oldest)}`,
+    ]);
+  }
+  const betweenNames = between.map((song, index) => (index % 2 === 0 ? withTitle(song) : byArtist(song)));
+  return pickPhrase('earlier-many', [
+    `Before that, we had ${[byArtist(recent), ...betweenNames].join(', ')}, and ${byArtist(oldest)}`,
+    `We started with ${byArtist(oldest)}, followed by ${joinNames([...betweenNames].reverse())}, and then ${byArtist(recent)}`,
+    `Earlier on, there was ${[withTitle(recent), ...between.map(byArtist)].join(', ')}, and ${withTitle(oldest)}`,
+  ]);
 }
 
 async function askTextModel(systemPrompt: string, userPrompt: string): Promise<string> {
@@ -266,8 +252,8 @@ async function writeModeration(
     const played = songs.length <= 2 || isLastStillPlaying
       ? [isLastStillPlaying ? `This is ${latest}.` : pickPhrase('single', [`That was ${latest}.`, `You just heard ${latest}.`, `So, that was ${latest}.`])]
       : [
-          pickPhrase('story-first', [`First up was ${nameOf(songs[0])}.`, `We started with ${nameOf(songs[0])}.`, `It began with ${nameOf(songs[0])}.`]),
-          ...songs.slice(1, -1).map((song) => pickPhrase('story-middle', [`Then came ${nameOf(song)}.`, `After that, you heard ${nameOf(song)}.`, `Next was ${nameOf(song)}.`])),
+          pickPhrase('story-first', ['First up was', 'We started with', 'It began with'])
+            + ` ${nameOf(songs[0])}, ${pickPhrase('story-middle', ['then came', 'followed by'])} ${joinNames(songs.slice(1, -1).map(nameOf))}.`,
           pickPhrase('story-latest', [`And that just now was ${latest}.`, `And the one that just ended was ${latest}.`, `And you just heard ${latest}.`]),
         ];
     const songBefore = songs.length === 2 && !isLastStillPlaying ? nameOf(songs[0]) : '';
@@ -286,7 +272,7 @@ Do not repeat which songs were played, and do not announce another song. Say "th
 Notes:
 ${storySource}`;
     const upcoming = upcomingSong
-      ? pickPhrase('upcoming', [`Up next, ${nameOf(upcomingSong)}.`, `Now, here's ${nameOf(upcomingSong)}.`, `Coming up, ${nameOf(upcomingSong)}.`, `And now, ${nameOf(upcomingSong)}.`])
+      ? pickPhrase('story-upcoming', [`Up next, ${nameOf(upcomingSong)}.`, `Now, here's ${nameOf(upcomingSong)}.`, `Coming up, ${nameOf(upcomingSong)}.`, `And now, ${nameOf(upcomingSong)}.`])
       : '';
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -327,85 +313,43 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
 // The most recent song that YouTube labels as made with AI
 const findAiSong = (songs: Song[]): Song | undefined => [...songs].reverse().find((song) => knownAiLabels.get(song.videoId) === true);
 
-// What played and what comes next, without background
+// What played and what comes next. Written without the text model: it misspells names, and there is nothing to add here.
 async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host): Promise<string> {
-  const aiSong = findAiSong(songs);
-  const datedIndex = Math.random() * 100 < settings.yearPercent ? Math.floor(Math.random() * songs.length) : -1;
+  const latestSong = songs[songs.length - 1];
   // MusicBrainz is often slow, so don't let the year delay the moderation
-  const year = datedIndex >= 0 ? await Promise.race([getReleaseYear(songs[datedIndex]), sleep(4000, 0)]) : 0;
-
-  const systemPrompt = `${host.character} You are live on air and talk to one single listener.
-Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in short sentences, one per song. Say only what is asked for below and nothing else: no comments about the songs or the mood, no welcome, no words about the show.
-Mention all given songs with title and artist, spelled exactly as given.
-No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
-No quotation marks, emojis, stage directions or formatting.`;
-  const nameLine = (song: NamedSong): string => `${titleOf(song)} by ${song.artist}`;
-  // Without a given wording the model says nearly the same every time
-  const latestName = nameLine(songs[songs.length - 1]);
-  const wordings = [
-    isLastStillPlaying ? '' : pickPhrase('wording-latest', [
-      `That was ${latestName}`,
-      `You just heard ${latestName}`,
-      `${latestName}, just now`,
-      `That last one was ${latestName}`,
-      `We're coming out of ${latestName}`,
-      `And that was ${latestName}`,
-      `The one that just faded out was ${latestName}`,
-    ]),
-    ...(isLastStillPlaying ? [] : earlierSentences(songs)),
-    upcomingSong ? pickPhrase('wording-upcoming', [
-      'Up next, ...',
-      'Now, here is ...',
-      "Let's go on with ...",
-      'Coming up, ...',
-      'And now, ...',
-      'We carry on with ...',
-      'Next one is ...',
-      '... is up now',
+  const year = Math.random() * 100 < settings.yearPercent ? await Promise.race([getReleaseYear(latestSong), sleep(4000, 0)]) : 0;
+  const latest = `${titleOf(latestSong)} by ${latestSong.artist}${year > 0 ? `, from ${year}` : ''}`;
+  const played = isLastStillPlaying
+    ? pickPhrase('playing', [`This is ${latest}`, `You're listening to ${latest}`, `What you're hearing is ${latest}`])
+    : pickPhrase('latest', [
+        `That was ${latest}`,
+        `You just heard ${latest}`,
+        `So, that was ${latest}`,
+        `That last one was ${latest}`,
+        `We're coming out of ${latest}`,
+        `And that was ${latest}`,
+        `The one that just faded out was ${latest}`,
+        `We just listened to ${latest}`,
+      ]);
+  const aiSong = findAiSong(songs);
+  const upcomingName = upcomingSong ? `${titleOf(upcomingSong)} by ${upcomingSong.artist}` : '';
+  return [
+    introducedHostId === host.id ? '' : pickPhrase('name', [`I'm ${host.name}`, `${host.name} here`, `This is ${host.name}`]),
+    played,
+    aiSong === latestSong ? pickPhrase('ai', ['It was made with AI, by the way', 'That one was made with AI']) : '',
+    earlierSentence(songs),
+    aiSong && aiSong !== latestSong ? `${titleOf(aiSong)} was made with AI, by the way` : '',
+    upcomingSong ? pickPhrase('upcoming', [
+      `Up next, ${upcomingName}`,
+      `Now, here's ${upcomingName}`,
+      `Coming up, ${upcomingName}`,
+      `And now, ${upcomingName}`,
+      `Let's go on with ${upcomingName}`,
+      `We carry on with ${upcomingName}`,
+      `Next one is ${upcomingName}`,
+      `Here comes ${upcomingSong.artist} with ${titleOf(upcomingSong)}`,
     ]) : '',
-  ].filter(Boolean);
-  const wordingHint = wordings.length > 0
-    ? `Use these wordings this time, each as its own sentence, adapted so that it sounds natural:\n${wordings.map((wording) => `- ${wording}`).join('\n')}`
-    : '';
-  const userPrompt = [
-    introducedHostId !== host.id ? 'Mention your own name once in passing, in a few words.' : '',
-    isLastStillPlaying
-      ? `Playing right now: ${nameLine(songs[songs.length - 1])}${songs.length > 1 ? `\nBefore that:\n${songs.slice(0, -1).map(nameLine).join('\n')}` : ''}`
-      : `Just ended: ${nameLine(songs[songs.length - 1])}${songs.length > 1
-        ? `\nBefore that, going back in time:\n${songs.slice(0, -1).reverse().map(nameLine).join('\n')}\n\nStart with the song that just ended. It was the last one, so never call it the first. Then go back in time, with one short sentence of its own for every song. Never put two songs into the same sentence.`
-        : ''}`,
-    year > 0 ? `Mention in passing that ${titleOf(songs[datedIndex])} is from ${year}.` : '',
-    upcomingSong ? `At the end, in its own sentence, announce the next song. It has not played yet: ${nameLine(upcomingSong)}` : 'Do not announce another song.',
-    aiSong ? `Mention briefly and neutrally, right after naming it, that ${titleOf(aiSong)} was made with AI.` : '',
-    wordingHint,
-  ].filter(Boolean).join('\n\n');
-
-  const allSongs = upcomingSong ? [...songs, upcomingSong] : songs;
-  const namesLength = allSongs.map(nameLine).join('').length;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const text = await askTextModel(systemPrompt, userPrompt);
-
-      // The model sometimes misspells names, e.g. "The Crane W-ives", and the voice would read that aloud
-      const comparable = (value: string): string =>
-        value.toLowerCase().normalize('NFKC').replace(/[‘’´`]/g, "'").replace(/[*_#"„“”»«]/g, '').replace(/\s+/g, ' ').trim();
-      const hasAllNames = allSongs.every((song) =>
-        comparable(text).includes(comparable(titleOf(song))) && comparable(text).includes(comparable(mainArtistOf(song))));
-      // The song that just ended has to be named first
-      const positionOf = (song: NamedSong): number => comparable(text).indexOf(comparable(titleOf(song)));
-      const isOrderClear = songs.slice(0, -1).every((song) => positionOf(songs[songs.length - 1]) <= positionOf(song));
-      const isAiMentioned = !aiSong || /\bAI\b/.test(text);
-      if (!hasAllNames || !isOrderClear || !isAiMentioned || text.length > namesLength + 100 + 45 * songs.length) {
-        log(`Text verworfen: ${text}`);
-        continue;
-      }
-      return text;
-    } catch (error) {
-      log(`LLM nicht verfügbar, nehme einfache Sätze: ${String(error)}`);
-      break;
-    }
-  }
-  return writeSimpleModeration(songs, upcomingSong, isLastStillPlaying, year, datedIndex);
+  ].filter(Boolean).map((sentence) => `${sentence}.`).join(' ');
 }
 
 async function findMacVoice(): Promise<string> {
