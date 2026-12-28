@@ -32,6 +32,7 @@
   .cover { aspect-ratio: 1; background: var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 18px; }
   .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
   h1 { font-size: 22px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+  .ai { display: inline-block; vertical-align: middle; padding: 1px 7px; border: 1px solid currentColor; border-radius: 5px; color: var(--accent); font-size: 12px; font-weight: 700; line-height: 1.4; }
   .artist { color: var(--muted); overflow-wrap: anywhere; }
   .progress { height: 4px; background: var(--line); border-radius: 2px; margin: 16px 0 6px; overflow: hidden; }
   .progress div { height: 100%; width: 0; background: var(--accent); }
@@ -145,7 +146,7 @@
     <div>
       <div class="player">
         <div class="cover"><img id="cover" alt="" hidden></div>
-        <h1 id="title">No song yet</h1>
+        <h1><span id="title">No song yet</span> <span class="ai" id="aiLabel" title="YouTube labels this song as made with AI" hidden>AI</span></h1>
         <div class="artist" id="artist">Start some music in the music app</div>
         <div class="progress"><div id="progress"></div></div>
         <div class="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
@@ -163,6 +164,7 @@
   <section id="tab-history" hidden></section>
   <section id="tab-settings" hidden>
     <label>Test mode: talk at every song change <input type="checkbox" id="isTestMode"></label>
+    <label><span>Skip songs made with AI <span class="source">(as labeled by YouTube, which misses some)</span></span> <input type="checkbox" id="skipAiSongs"></label>
     <label>Talk after at least this many songs <input type="number" id="minSongs" min="1" max="10"></label>
     <label>Talk after at most this many songs <input type="number" id="maxSongs" min="1" max="10"></label>
     <label>Count a song after this many seconds <input type="number" id="secondsUntilSongCounts" min="5" max="300" step="5"></label>
@@ -361,6 +363,7 @@
     if (song) {
       byId('title').textContent = song.title;
       byId('artist').textContent = song.artist;
+      byId('aiLabel').hidden = !state.isAiSong;
       byId('cover').hidden = !song.imageUrl;
       if (song.imageUrl && byId('cover').src !== song.imageUrl) byId('cover').src = song.imageUrl;
       byId('progress').style.width = `${song.durationSeconds ? Math.min(100, song.elapsedSeconds / song.durationSeconds * 100) : 0}%`;
@@ -396,6 +399,7 @@
     if (document.activeElement !== byId('hostChoice')) byId('hostChoice').value = settings.hostId;
     byId('isTestMode').checked = state.isTestMode;
     byId('isEnabled').checked = settings.isEnabled;
+    byId('skipAiSongs').checked = settings.skipAiSongs;
     for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) {
       if (document.activeElement !== byId(id)) byId(id).value = settings[id];
     }
@@ -430,6 +434,7 @@
     sendAction({ type: 'settings', settings: { hostId: event.target.value } });
     event.target.blur();
   };
+  byId('skipAiSongs').onchange = (event) => sendAction({ type: 'settings', settings: { skipAiSongs: event.target.checked } });
   byId('isEnabled').onchange = (event) => sendAction({ type: 'settings', settings: { isEnabled: event.target.checked } });
   for (const id of ['minSongs', 'maxSongs', 'secondsUntilSongCounts', 'voicePercent', 'storyPercent', 'introPercent', 'yearPercent']) {
     byId(id).onchange = (event) => {

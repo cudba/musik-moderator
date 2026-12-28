@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-import { cleanTitleOf, getLatestRelease, getReleaseYear, getSongInfo, isRecord, mainArtistOf, textOf, type Song, type SongInfo } from './music-info.ts';
+import { cleanTitleOf, isMadeWithAi, knownAiLabels, getLatestRelease, getReleaseYear, getSongInfo, isRecord, mainArtistOf, textOf, type Song, type SongInfo } from './music-info.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,13 +35,14 @@ type Host = (typeof hosts)[number];
 let isTestMode = process.argv.includes('--test');
 
 // Changed in the panel and saved in settings.json
-const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, secondsUntilSongCounts: 45, yearPercent: 25, storyPercent: 20, introPercent: 35, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
+const settings = { isEnabled: true, minSongs: 2, maxSongs: 4, secondsUntilSongCounts: 45, yearPercent: 25, storyPercent: 20, introPercent: 35, skipAiSongs: false, musicVolume: 0, voicePercent: 100, hostId: hosts[0].id }; // musicVolume 0: not set yet
 
 function applySettings(changes: unknown): void {
   if (!isRecord(changes)) return;
   const clamp = (value: unknown, minimum: number, maximum: number, fallback: number): number =>
     typeof value === 'number' && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.round(value))) : fallback;
   if (typeof changes.isEnabled === 'boolean') settings.isEnabled = changes.isEnabled;
+  if (typeof changes.skipAiSongs === 'boolean') settings.skipAiSongs = changes.skipAiSongs;
   const hostId = textOf(changes.hostId);
   if (hosts.some((host) => host.id === hostId)) settings.hostId = hostId;
   settings.minSongs = clamp(changes.minSongs, 1, 10, settings.minSongs);
@@ -152,6 +153,8 @@ function writeSimpleModeration(songs: Song[], upcomingSong: NamedSong | null, is
     const latest = pickPhrase('several', [`That was ${last}`, `You just heard ${last}`, `So, that was ${last}`, `That last one was ${last}`]);
     played = [latest, ...earlierSentences(songs)].join('. ');
   }
+  const aiSong = findAiSong(songs);
+  if (aiSong) played += `. ${titleOf(aiSong)} was made with AI, by the way`;
   if (!upcomingSong) return `${played}.`;
   const upcoming = nameOf(upcomingSong);
   return `${played}. ${pickPhrase('upcoming', [`Up next, ${upcoming}.`, `Now, here's ${upcoming}.`, `Coming up, ${upcoming}.`, `And now, ${upcoming}.`])}`;
@@ -227,11 +230,11 @@ async function writeModeration(
   let storySource = '';
   let storyTopic = '';
   let coverNote = '';
+  const song = songs[songs.length - 1];
   const toldTopicsJson: unknown = JSON.parse(await readFile(toldTopicsPath, 'utf8').catch(() => '[]'));
   const toldTopics = Array.isArray(toldTopicsJson) ? toldTopicsJson.filter((entry) => typeof entry === 'string') : [];
   if (forceStory || Math.random() * 100 < settings.storyPercent) {
     // Always about the song that just ended, and only once per artist
-    const song = songs[songs.length - 1];
     const artist = mainArtistOf(song);
     if (!toldTopics.includes(artist)) {
       // Slow sources shouldn't delay the moderation
@@ -297,7 +300,8 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
           continue;
         }
         await writeFile(toldTopicsPath, JSON.stringify([...toldTopics, storyTopic].slice(-300), null, 2));
-        return [`${introduction}${played.join(' ')}`, story, afterStory, upcoming].filter(Boolean).join(' ');
+        const aiRemark = findAiSong([song]) ? 'This song was made with AI, by the way.' : '';
+        return [`${introduction}${played.join(' ')}`, story, aiRemark, afterStory, upcoming].filter(Boolean).join(' ');
       } catch (error) {
         log(`Keine Geschichte: ${String(error)}`);
         break;
@@ -320,14 +324,18 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
   return writeAnnouncement(songs, upcomingSong, isLastStillPlaying, host);
 }
 
+// The most recent song that YouTube labels as made with AI
+const findAiSong = (songs: Song[]): Song | undefined => [...songs].reverse().find((song) => knownAiLabels.get(song.videoId) === true);
+
 // What played and what comes next, without background
 async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host): Promise<string> {
+  const aiSong = findAiSong(songs);
   const datedIndex = Math.random() * 100 < settings.yearPercent ? Math.floor(Math.random() * songs.length) : -1;
   // MusicBrainz is often slow, so don't let the year delay the moderation
   const year = datedIndex >= 0 ? await Promise.race([getReleaseYear(songs[datedIndex]), sleep(4000, 0)]) : 0;
 
   const systemPrompt = `${host.character} You are live on air and talk to one single listener.
-Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in short sentences, one per song.
+Write only the spoken text, in English: relaxed, brief and natural, the way people really talk, in short sentences, one per song. Say only what is asked for below and nothing else: no comments about the songs or the mood, no welcome, no words about the show.
 Mention all given songs with title and artist, spelled exactly as given.
 No hype, no filler, no greeting, no questions, no judgement. Make nothing up.
 No quotation marks, emojis, stage directions or formatting.`;
@@ -368,6 +376,7 @@ No quotation marks, emojis, stage directions or formatting.`;
         : ''}`,
     year > 0 ? `Mention in passing that ${titleOf(songs[datedIndex])} is from ${year}.` : '',
     upcomingSong ? `At the end, in its own sentence, announce the next song. It has not played yet: ${nameLine(upcomingSong)}` : 'Do not announce another song.',
+    aiSong ? `Mention briefly and neutrally, right after naming it, that ${titleOf(aiSong)} was made with AI.` : '',
     wordingHint,
   ].filter(Boolean).join('\n\n');
 
@@ -385,7 +394,8 @@ No quotation marks, emojis, stage directions or formatting.`;
       // The song that just ended has to be named first
       const positionOf = (song: NamedSong): number => comparable(text).indexOf(comparable(titleOf(song)));
       const isOrderClear = songs.slice(0, -1).every((song) => positionOf(songs[songs.length - 1]) <= positionOf(song));
-      if (!hasAllNames || !isOrderClear || text.length > namesLength + 320) {
+      const isAiMentioned = !aiSong || /\bAI\b/.test(text);
+      if (!hasAllNames || !isOrderClear || !isAiMentioned || text.length > namesLength + 100 + 45 * songs.length) {
         log(`Text verworfen: ${text}`);
         continue;
       }
@@ -567,12 +577,45 @@ async function prepareModeration(songs: Song[], upcomingSong: NamedSong | null, 
   log(`${host.name} bereit: ${preparedModeration}`);
 }
 
+// The next song in the queue that will really play
 async function getNextSong(): Promise<NamedSong | null> {
-  const payload = await callPlayer('GET', '/api/v1/queue/next').catch(() => null);
-  if (!isRecord(payload) || !isRecord(payload.shortBylineText) || !Array.isArray(payload.shortBylineText.runs)) return null;
-  const artist = payload.shortBylineText.runs.map((run) => (isRecord(run) ? textOf(run.text) : '')).join('');
-  const song = { videoId: textOf(payload.videoId), title: textOf(payload.title), artist };
-  return song.videoId && song.title && artist ? song : null;
+  let upcomingSongs: NamedSong[] = [];
+  if (isExtension) {
+    const payload = await callPlayer('GET', '/api/v1/queue/upcoming').catch(() => null);
+    upcomingSongs = (Array.isArray(payload) ? payload : []).filter(isRecord)
+      .map((entry) => ({ videoId: textOf(entry.videoId), title: textOf(entry.title), artist: textOf(entry.artist) }));
+  } else {
+    const payload = await callPlayer('GET', '/api/v1/queue/next').catch(() => null);
+    if (isRecord(payload) && isRecord(payload.shortBylineText) && Array.isArray(payload.shortBylineText.runs)) {
+      const artist = payload.shortBylineText.runs.map((run) => (isRecord(run) ? textOf(run.text) : '')).join('');
+      upcomingSongs = [{ videoId: textOf(payload.videoId), title: textOf(payload.title), artist }];
+    }
+  }
+  for (const song of upcomingSongs) {
+    if (!song.videoId || !song.title || !song.artist) return null;
+    const isAi = await isMadeWithAi(song.videoId).catch(() => false);
+    if (!isAi || !settings.skipAiSongs) return song;
+  }
+  return null;
+}
+
+let skippedInARow = 0;
+let lastSkip = { videoId: '', time: 0 };
+// Returns true if the song was skipped because YouTube labels it as made with AI
+async function skipIfMadeWithAi(song: Song): Promise<boolean> {
+  if (!settings.skipAiSongs || knownAiLabels.get(song.videoId) !== true) {
+    skippedInARow = 0;
+    return false;
+  }
+  // The player may still report the old song for a moment, that must not skip the next one too
+  if (lastSkip.videoId === song.videoId && Date.now() - lastSkip.time < 4000) return true;
+  // A playlist can consist only of such songs
+  if (skippedInARow >= 10) return false;
+  skippedInARow++;
+  lastSkip = { videoId: song.videoId, time: Date.now() };
+  log(`Übersprungen, mit KI gemacht: ${song.artist} – ${song.title}`);
+  await callPlayer('POST', '/api/v1/next');
+  return true;
 }
 
 // Pear is controlled with the position of its volume slider (0-100) but reports the resulting loudness, e.g. 60 is reported
@@ -641,6 +684,10 @@ function showNewSong(song: Song): void {
   log(`♪ ${song.artist} – ${song.title}`);
   songHistory.unshift({ time: Date.now(), title: song.title, artist: song.artist, imageUrl: song.imageUrl });
   songHistory.splice(100);
+  // Usually known already from checking the queue
+  isMadeWithAi(song.videoId).then(async () => {
+    if (currentSong?.videoId === song.videoId && !isSpeaking) await skipIfMadeWithAi(song);
+  }).catch((error: unknown) => log(`KI-Hinweis nicht verfügbar: ${String(error)}`));
   // Songs that are skipped right away don't need any info
   void sleep(song.videoId === preloadedVideoId ? 0 : 1500).then(async () => {
     if (currentSong?.videoId !== song.videoId) return;
@@ -726,9 +773,15 @@ async function speakPreparedModeration(mode: 'before-next' | 'restart' | 'resume
       await callPlayer('POST', '/api/v1/play');
       isMusicBack = true;
       // Show the next song as soon as it plays, not only when the host is done
+      let skippedVideoId = '';
       for (let attempt = 0; attempt < 15; attempt++) {
         const newSong = await getCurrentSong();
-        if (newSong && newSong.videoId !== oldVideoId) {
+        if (newSong && newSong.videoId !== oldVideoId && newSong.videoId !== skippedVideoId) {
+          if (await skipIfMadeWithAi(newSong)) {
+            skippedVideoId = newSong.videoId;
+            attempt = 0;
+            continue;
+          }
           showNewSong(newSong);
           break;
         }
@@ -806,7 +859,7 @@ const panelServer = createServer(async (request, response) => {
       response.end(await readFile(join(import.meta.dirname, 'panel.html')));
     } else if (request.method === 'GET' && request.url === '/state') {
       sendJson({
-        song: currentSong && { ...currentSong, elapsedSeconds: songClock.position }, infoStage: currentInfo === null ? 0 : currentInfo.isComplete ? 2 : 1, settings: { ...settings, musicVolume: volumeToRestore?.slider ?? (reportedLoudness > 0 ? sliderOf(reportedLoudness) : settings.musicVolume) }, isTestMode, songHistory, moderationHistory, isPlayerReachable, isPreparing, isSpeaking,
+        song: currentSong && { ...currentSong, elapsedSeconds: songClock.position }, isAiSong: currentSong !== null && knownAiLabels.get(currentSong.videoId) === true, infoStage: currentInfo === null ? 0 : currentInfo.isComplete ? 2 : 1, settings: { ...settings, musicVolume: volumeToRestore?.slider ?? (reportedLoudness > 0 ? sliderOf(reportedLoudness) : settings.musicVolume) }, isTestMode, songHistory, moderationHistory, isPlayerReachable, isPreparing, isSpeaking,
         songsUntilBreak: Math.max(0, songsUntilBreak - playedSongs.length),
       });
     } else if (request.method === 'GET' && request.url === '/info') {
@@ -922,6 +975,10 @@ while (true) {
     if (!song || isSpeaking) continue;
 
     if (song.videoId !== currentSong?.videoId) {
+      if (await skipIfMadeWithAi(song)) {
+        await sleep(500);
+        continue;
+      }
       // When skipping quickly in test mode, wait for the moderation instead of moving it to the next song
       while (isTestMode && isPreparing) await sleep(200);
       const breakIsReady = settings.isEnabled && playedSongs.length > 0 && preparedForSongCount === playedSongs.length;
@@ -944,7 +1001,7 @@ while (true) {
     if (!song.isPaused) listenedSeconds += secondsSincePoll;
 
     // Load the info for the next song ahead of time, so it is there when the song starts
-    if (song.durationSeconds > 0 && remainingSeconds < 30 && !hasPreloadedNextSong) {
+    if (song.durationSeconds > 0 && remainingSeconds < 40 && !hasPreloadedNextSong) {
       hasPreloadedNextSong = true;
       void getNextSong().then((nextSong) => {
         if (!nextSong) return;

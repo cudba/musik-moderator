@@ -56,18 +56,17 @@ function report() {
   connection.postMessage({ type: 'state', song: readSong(), volume: userVolume ?? getVideo()?.volume ?? 0 });
 }
 
-function readNextSong() {
-  const items = document.querySelector('#queue')?.wrappedJSObject.queue?.getItems?.() ?? [];
+// The next songs in the queue
+function readUpcomingSongs() {
+  const items = Array.from(document.querySelector('#queue')?.wrappedJSObject.queue?.getItems?.() ?? []);
   const rendererOf = (item) => item?.playlistPanelVideoRenderer
     ?? item?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
-  for (let index = 0; index < items.length - 1; index++) {
-    if (!rendererOf(items[index])?.selected) continue;
-    const next = rendererOf(items[index + 1]);
-    if (!next) return null;
-    const textOf = (value) => Array.from(value?.runs ?? [], (run) => String(run.text)).join('');
-    return { videoId: String(next.videoId), title: textOf(next.title), artist: textOf(next.shortBylineText) };
-  }
-  return null;
+  const renderers = items.map(rendererOf);
+  const currentIndex = renderers.findIndex((renderer) => renderer?.selected);
+  if (currentIndex < 0) return [];
+  const textOf = (value) => Array.from(value?.runs ?? [], (run) => String(run.text)).join('');
+  return renderers.slice(currentIndex + 1, currentIndex + 9).filter(Boolean)
+    .map((renderer) => ({ videoId: String(renderer.videoId), title: textOf(renderer.title), artist: textOf(renderer.shortBylineText) }));
 }
 
 const commands = {
@@ -91,14 +90,14 @@ connection.onMessage.addListener((message) => {
     showRadioStatus({ isRunning: isRadioRunning, isOnAir: duckFactor < 1 });
   } else if (message.type === 'report') {
     report();
-  } else if (message.type === 'get-next') {
-    let song = null;
+  } else if (message.type === 'get-upcoming') {
+    let songs = [];
     try {
-      song = readNextSong();
+      songs = readUpcomingSongs();
     } catch (error) {
       console.warn('Radio hosts: could not read the queue', error);
     }
-    connection.postMessage({ type: 'next', id: message.id, song });
+    connection.postMessage({ type: 'upcoming', id: message.id, songs });
   } else if (message.type === 'command') {
     commands[message.name]?.(message.value);
     if (message.name !== 'duck') report();

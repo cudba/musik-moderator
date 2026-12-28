@@ -46,8 +46,8 @@ extensionServer.on('connection', (socket) => {
     const message: unknown = JSON.parse(String(data));
     if (!isRecord(message)) return;
     if (message.type === 'state') extensionState = message;
-    if (message.type === 'next' && typeof message.id === 'string') {
-      pendingRequests.get(message.id)?.(message.song);
+    if (message.type === 'upcoming' && typeof message.id === 'string') {
+      pendingRequests.get(message.id)?.(message.songs);
       pendingRequests.delete(message.id);
     }
   });
@@ -68,7 +68,7 @@ async function handlePlayerApi(route: string, body: unknown): Promise<unknown> {
     return { ...song, imageSrc: song.imageUrl, songDuration: song.durationSeconds };
   }
   if (route === 'GET volume') return { state: typeof extensionState.volume === 'number' ? extensionState.volume * 100 : 0 };
-  if (route === 'GET queue/next') {
+  if (route === 'GET queue/upcoming') {
     const id = randomUUID();
     const answer = new Promise<unknown>((resolve) => {
       pendingRequests.set(id, resolve);
@@ -77,9 +77,8 @@ async function handlePlayerApi(route: string, body: unknown): Promise<unknown> {
         resolve(null);
       }, 2000);
     });
-    sendToExtension({ type: 'get-next', id });
-    const song = await answer;
-    return isRecord(song) ? { ...song, shortBylineText: { runs: [{ text: song.artist }] } } : null;
+    sendToExtension({ type: 'get-upcoming', id });
+    return answer;
   }
   const name = route.replace('POST ', '');
   if (!['play', 'pause', 'toggle-play', 'next', 'previous', 'seek-to', 'duck'].includes(name)) return undefined;

@@ -77,25 +77,51 @@ const findAll = (value: unknown, key: string): unknown[] => {
 };
 const runsText = (value: unknown): string => recordsOf(recordOf(value).runs).map((run) => textOf(run.text)).join('');
 
+async function requestYouTube(endpoint: string, body: object): Promise<unknown> {
+  const response = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com' },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20261201.01.00', hl: 'en', gl: 'CH' } }, ...body }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`YouTube: ${response.status}`);
+  return response.json();
+}
+
+// The page of a video is needed for the comments and for the AI label
+const cachedVideoPages = new Map<string, Promise<unknown>>();
+function getVideoPage(videoId: string): Promise<unknown> {
+  const cached = cachedVideoPages.get(videoId);
+  if (cached) return cached;
+  const page = requestYouTube('next', { videoId });
+  cachedVideoPages.set(videoId, page);
+  page.catch(() => cachedVideoPages.delete(videoId));
+  for (const oldVideoId of [...cachedVideoPages.keys()].slice(0, -20)) cachedVideoPages.delete(oldVideoId);
+  return page;
+}
+
+// YouTube labels songs as made with AI, based on what labels declare and its own detection. It misses some.
+export const knownAiLabels = new Map<string, boolean>();
+export async function isMadeWithAi(videoId: string): Promise<boolean> {
+  const known = knownAiLabels.get(videoId);
+  if (known !== undefined) return known;
+  const page = await getVideoPage(videoId);
+  // Only the label of the video itself, the page also lists other videos
+  const mainInfo = recordOf(findAll(page, 'videoPrimaryInfoRenderer')[0]);
+  const hasLabel = findAll(mainInfo.badges, 'metadataBadgeRenderer').some((badge) => textOf(recordOf(badge).label) === 'AI');
+  knownAiLabels.set(videoId, hasLabel);
+  return hasLabel;
+}
+
 // Comments from the regular YouTube, unofficial like the website's own requests. The audio versions on YouTube Music
 // often have comments turned off, then other videos of the same song are used.
 async function loadComments(videoId: string, title: string, artist: string): Promise<Comments | null> {
-  const request = async (endpoint: string, body: object): Promise<unknown> => {
-    const response = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com' },
-      body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20261201.01.00', hl: 'en', gl: 'CH' } }, ...body }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) throw new Error(`YouTube: ${response.status}`);
-    return response.json();
-  };
   const commentsOf = async (id: string, videoTitle: string): Promise<Comments | null> => {
-    const page = await request('next', { videoId: id });
+    const page = await getVideoPage(id);
     const section = findAll(page, 'itemSectionRenderer').map(recordOf).find((entry) => entry.sectionIdentifier === 'comment-item-section');
     const continuation = textOf(findAll(section, 'token')[0]);
     if (!continuation) return null; // Comments are turned off
-    const result = await request('next', { continuation });
+    const result = await requestYouTube('next', { continuation });
     const entries = findAll(result, 'commentEntityPayload').map(recordOf).map((payload) => ({
       author: textOf(recordOf(payload.author).displayName),
       time: textOf(recordOf(payload.properties).publishedTime),
@@ -111,7 +137,7 @@ async function loadComments(videoId: string, title: string, artist: string): Pro
 
   const ownComments = await commentsOf(videoId, title);
   if (ownComments && ownComments.entries.length >= 5) return ownComments;
-  const search = await request('search', { query: `${artist} ${title}` });
+  const search = await requestYouTube('search', { query: `${artist} ${title}` });
   const isOtherVersion = (videoTitle: string): boolean => /\b(cover|karaoke|reaction|tutorial|lesson|instrumental|remix)\b/i.test(videoTitle);
   const otherVideos = findAll(search, 'videoRenderer').map(recordOf)
     .map((video) => ({ id: textOf(video.videoId), title: runsText(video.title), channel: runsText(video.ownerText) }))
