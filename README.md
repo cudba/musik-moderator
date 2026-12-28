@@ -4,8 +4,12 @@ Radio hosts for YouTube Music. Every few songs, a host talks over the end of a s
 
 The texts and voices are generated on your own Mac. No account or API key is needed.
 
+![The radio view inside YouTube Music, with info about the song on the left, the artist on the right, and the host selection and on air switch at the top](images/radio-view.png)
+
 - Four hosts to choose from: Oliver, Isla, Wes and Claire
 - A radio view inside YouTube Music with info about the song and artist, albums, similar artists and comments
+- A label for songs that YouTube marks as made with AI, and an option to skip them
+- An optional [Mac widget](#mac-widget-optional) with what is playing, a like button and an on air switch
 - Settings for how often the hosts talk, how loud they are, and how often they tell a longer story
 
 This is a personal project, built for one setup. It works for me, but expect rough edges.
@@ -62,6 +66,10 @@ This is a personal project, built for one setup. It works for me, but expect rou
 To hear a sample without the browser, run `npm run demo`.
 
 ### Mac widget (optional)
+
+![The Mac widget as a slim bar, as a portrait card with a large cover, and with the background info opened](images/widget.png)
+
+<sub>The optional Mac widget, in its different layouts. Song text in the picture: Wikipedia, CC BY-SA.</sub>
 
 A small floating window that shows what is playing, with buttons for like, pause, next and on air. The info button opens the background info about the song and artist. It needs the browser extension and Apple's command line tools (`xcode-select --install`).
 
