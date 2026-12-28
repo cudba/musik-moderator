@@ -108,7 +108,6 @@ type NamedSong = Pick<Song, 'videoId' | 'title' | 'artist'>;
 // Punctuation at the end of a title would break up the sentence
 const titleOf = (song: NamedSong): string => cleanTitleOf(song).replace(/[.!?…]+$/, '');
 
-let introducedHostId = ''; // The host whose name was already mentioned
 
 // The songs before the one that just ended, together in one sentence
 function earlierSentence(songs: Song[]): string {
@@ -261,7 +260,6 @@ async function writeModeration(
     const afterStory = songBefore
       ? pickPhrase('story-before', [`Before ${latestTitle}, you heard ${songBefore}.`, `Right before ${latestTitle}, it was ${songBefore}.`, `Ahead of ${latestTitle}, we had ${songBefore}.`])
       : '';
-    const introduction = introducedHostId !== host.id ? `I'm ${host.name}. ` : '';
     // The names are written by code, because the model misspells them in longer texts
     const storyPrompt = `You just said: "${played[played.length - 1]}"
 Continue with facts about this song or its artist. Your first sentence already is a fact, without any introduction or announcement that you are going to tell something.
@@ -287,7 +285,7 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
         }
         await writeFile(toldTopicsPath, JSON.stringify([...toldTopics, storyTopic].slice(-300), null, 2));
         const aiRemark = findAiSong([song]) ? 'This song was made with AI, by the way.' : '';
-        return [`${introduction}${played.join(' ')}`, story, aiRemark, afterStory, upcoming].filter(Boolean).join(' ');
+        return [played.join(' '), story, aiRemark, afterStory, upcoming].filter(Boolean).join(' ');
       } catch (error) {
         log(`Keine Geschichte: ${String(error)}`);
         break;
@@ -303,18 +301,18 @@ No quotation marks, emojis, stage directions or formatting.`, storyPrompt);
       })
     : '';
   if (upcomingSong && intro) {
-    const played = await writeAnnouncement(songs, null, isLastStillPlaying, host);
+    const played = await writeAnnouncement(songs, null, isLastStillPlaying);
     const name = `${titleOf(upcomingSong)} by ${upcomingSong.artist}`;
     return `${played} ${intro} ${pickPhrase('after-intro', [`Here's ${name}.`, `This is ${name}.`, `Here comes ${name}.`, `It's ${name}.`])}`;
   }
-  return writeAnnouncement(songs, upcomingSong, isLastStillPlaying, host);
+  return writeAnnouncement(songs, upcomingSong, isLastStillPlaying);
 }
 
 // The most recent song that YouTube labels as made with AI
 const findAiSong = (songs: Song[]): Song | undefined => [...songs].reverse().find((song) => knownAiLabels.get(song.videoId) === true);
 
 // What played and what comes next. Written without the text model: it misspells names, and there is nothing to add here.
-async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean, host: Host): Promise<string> {
+async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, isLastStillPlaying: boolean): Promise<string> {
   const latestSong = songs[songs.length - 1];
   // MusicBrainz is often slow, so don't let the year delay the moderation
   const year = Math.random() * 100 < settings.yearPercent ? await Promise.race([getReleaseYear(latestSong), sleep(4000, 0)]) : 0;
@@ -334,7 +332,6 @@ async function writeAnnouncement(songs: Song[], upcomingSong: NamedSong | null, 
   const aiSong = findAiSong(songs);
   const upcomingName = upcomingSong ? `${titleOf(upcomingSong)} by ${upcomingSong.artist}` : '';
   return [
-    introducedHostId === host.id ? '' : pickPhrase('name', [`I'm ${host.name}`, `${host.name} here`, `This is ${host.name}`]),
     played,
     aiSong === latestSong ? pickPhrase('ai', ['It was made with AI, by the way', 'That one was made with AI']) : '',
     earlierSentence(songs),
@@ -671,7 +668,6 @@ async function speakPreparedModeration(mode: 'before-next' | 'restart' | 'resume
     // Without fading the host doesn't talk over the music
     if (mode === 'restart' || !canFade) await pauseMusic();
 
-    introducedHostId = preparedHost.id;
     moderationHistory.unshift({ time: Date.now(), text: preparedModeration, host: preparedHost.name });
     moderationHistory.splice(50);
     const { stdout: audioInfo } = await execFileAsync('afinfo', [preparedAudioPath]);
