@@ -25,10 +25,9 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: WidgetView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -38,12 +37,12 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.contentView = view
         if panel.setFrameUsingName("Widget") {
             // The widget may have been expanded when its position was saved
-            panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - WidgetView.size.height, width: WidgetView.size.width, height: WidgetView.size.height), display: false)
+            panel.setFrame(frameForSize(), display: false)
         } else {
             moveToCorner()
         }
         panel.setFrameAutosaveName("Widget")
-        player.onExpandChange = { [weak self] in self?.resize() }
+        player.onSizeChange = { [weak self] in self?.resize() }
 
         statusItem.button?.image = NSImage(systemSymbolName: "radio", accessibilityDescription: "Radio widget")
         let menu = NSMenu()
@@ -92,11 +91,24 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // Grows downwards, or upwards if there is not enough room below
+    private var size: CGSize {
+        WidgetView.size(isPortrait: player.isPortrait, isExpanded: player.isExpanded, showsCover: player.showsCover)
+    }
+
+    // The top edge and the side closer to the edge of the screen stay in place, unless it would leave the screen
+    private func frameForSize() -> NSRect {
+        var frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height)
+        guard let area = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return frame }
+        let isOnTheRight = panel.frame.midX > area.midX
+        if isOnTheRight { frame.origin.x = panel.frame.maxX - size.width }
+        player.opensToTheLeft = isOnTheRight
+        frame.origin.x = max(area.minX, min(frame.minX, area.maxX - size.width))
+        if frame.minY < area.minY { frame.origin.y = area.minY }
+        return frame
+    }
+
     private func resize() {
-        let height = player.isExpanded ? WidgetView.expandedHeight : WidgetView.size.height
-        var frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - height, width: WidgetView.size.width, height: height)
-        if let area = panel.screen?.visibleFrame, frame.minY < area.minY { frame.origin.y = area.minY }
+        let frame = frameForSize()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -108,7 +120,7 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func moveToCorner() {
         guard let area = NSScreen.main?.visibleFrame else { return }
-        panel.setFrameOrigin(NSPoint(x: area.maxX - WidgetView.size.width - 16, y: area.maxY - panel.frame.height - 12))
+        panel.setFrameOrigin(NSPoint(x: area.maxX - panel.frame.width - 16, y: area.maxY - panel.frame.height - 12))
     }
 
     // MARK: Menu
@@ -117,9 +129,12 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let state = player.state
         add(to: menu, state?.song?.isLiked == true ? "Remove Like  (⌃⌥L)" : "Like  (⌃⌥L)", #selector(like), isEnabled: state?.song != nil)
+        add(to: menu, "Show YouTube Music", #selector(showYouTubeMusic), isEnabled: state != nil)
         add(to: menu, "On Air", #selector(toggleOnAir), isOn: state?.isOnAir == true, isEnabled: state != nil)
         menu.addItem(.separator())
         add(to: menu, "Show Widget  (⌃⌥R)", #selector(toggleVisible), isOn: isVisible)
+        add(to: menu, "Portrait", #selector(togglePortrait), isOn: player.isPortrait)
+        add(to: menu, "Show Cover", #selector(toggleCover), isOn: player.showsCover)
         add(to: menu, "Only When the Song Changes", #selector(toggleOnlyOnChange), isOn: showsOnlyOnChange)
         add(to: menu, "Move to Top Right Corner", #selector(resetPosition))
         menu.addItem(.separator())
@@ -148,6 +163,12 @@ final class WidgetApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isVisible.toggle()
         if !isVisible { hide() } else if showsOnlyOnChange { showBriefly() } else { show() }
     }
+
+    @objc private func togglePortrait() { player.isPortrait.toggle() }
+
+    @objc private func toggleCover() { player.showsCover.toggle() }
+
+    @objc private func showYouTubeMusic() { player.showYouTubeMusic() }
 
     @objc private func toggleOnlyOnChange() {
         showsOnlyOnChange.toggle()

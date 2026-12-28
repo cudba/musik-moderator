@@ -63,14 +63,14 @@ To hear a sample without the browser, run `npm run demo`.
 
 ### Mac widget (optional)
 
-A small floating window that shows what is playing, with buttons for like, pause, next and on air. The arrow opens the background info about the song and artist. It needs the browser extension and Apple's command line tools (`xcode-select --install`).
+A small floating window that shows what is playing, with buttons for like, pause, next and on air. The info button opens the background info about the song and artist. It needs the browser extension and Apple's command line tools (`xcode-select --install`).
 
 ```bash
 npm run build-widget
 open "$HOME/Applications/Radio Widget.app"
 ```
 
-`Ctrl+Option+L` likes the current song and `Ctrl+Option+R` shows or hides the widget, in every app. The icon in the menu bar has more options, such as opening it at login.
+`Ctrl+Option+L` likes the current song and `Ctrl+Option+R` shows or hides the widget, in every app. The icon in the menu bar has more options, such as a portrait layout, hiding the cover or opening it at login.
 
 ### Uninstall
 

@@ -50,9 +50,23 @@ final class Player: ObservableObject {
     @Published var state: WidgetState?
     @Published var info: SongInfo?
     @Published var isExpanded = false {
-        didSet { onExpandChange() }
+        didSet { if isExpanded != oldValue { onSizeChange() } }
     }
-    var onExpandChange: () -> Void = {}
+    @Published var isPortrait = UserDefaults.standard.bool(forKey: "isPortrait") {
+        didSet {
+            UserDefaults.standard.set(isPortrait, forKey: "isPortrait")
+            onSizeChange()
+        }
+    }
+    @Published var showsCover = UserDefaults.standard.object(forKey: "showsCover") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(showsCover, forKey: "showsCover")
+            onSizeChange()
+        }
+    }
+    // In portrait mode the info opens to the side that has more room
+    @Published var opensToTheLeft = false
+    var onSizeChange: () -> Void = {}
     var onSongChange: () -> Void = {}
     private let baseUrl = ProcessInfo.processInfo.environment["RADIO_URL"] ?? "http://127.0.0.1:26540"
     private var ignoreLikeUntil = Date.distantPast
@@ -96,6 +110,11 @@ final class Player: ObservableObject {
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let newInfo = try? JSONDecoder().decode(SongInfo.self, from: data), newInfo.videoId == state?.song?.videoId else { return }
         info = newInfo
+    }
+
+    func showYouTubeMusic() {
+        send("show-tab")
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Zen.app"))
     }
 
     func send(_ type: String, isEnabled: Bool? = nil) {
